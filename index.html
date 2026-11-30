@@ -1,0 +1,1837 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🇭🇷 크로아티아어 인터랙티브 리더</title>
+  <style>
+    :root {
+      --bg: #f4f6fb; --card: #ffffff; --text: #1e293b; --muted: #64748b;
+      --primary: #2563eb; --primary-soft: #dbeafe; --border: #e2e8f0;
+      --sent-hl: #fef9c3; --speak-hl: #dcfce7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 14px 14px 48px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.7;
+    }
+    .app { max-width: 1100px; margin: 0 auto; }
+    header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+    header h1 { font-size: 1.22rem; margin: 0; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .pill { font-size: 0.76rem; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: #fee2e2; color: #991b1b; }
+    .pill.warn { background: #fef3c7; color: #92400e; }
+    .pill.ok { background: #dcfce7; color: #166534; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 15px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(15,23,42,0.04);
+    }
+    .tabs { display: flex; gap: 6px; margin-bottom: 12px; background: #f1f5f9; padding: 4px; border-radius: 10px; }
+    .tab-btn { flex: 1; justify-content: center; background: transparent; color: var(--muted); padding: 8px 12px; border-radius: 8px; }
+    .tab-btn.active { background: #fff; color: var(--primary); box-shadow: 0 1px 3px rgba(15,23,42,0.08); }
+    input[type="url"], input[type="password"], textarea, select {
+      font-family: inherit; font-size: 0.94rem; border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 12px; background: #fff; color: var(--text);
+    }
+    input[type="url"] { flex: 1; min-width: 210px; }
+    textarea { width: 100%; min-height: 105px; resize: vertical; }
+    button {
+      border: none; border-radius: 10px; padding: 9px 14px; font-size: 0.88rem;
+      font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-secondary { background: #e2e8f0; color: var(--text); }
+    .btn-tts { background: #0f766e; color: #fff; }
+    .btn-outline { background: #fff; color: var(--text); border: 1px solid var(--border); }
+    .btn-outline.active { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); }
+    .btn-sm { padding: 6px 10px; font-size: 0.82rem; border-radius: 8px; }
+    .status { font-size: 0.85rem; color: var(--primary); margin-top: 10px; min-height: 20px; word-break: break-word; }
+    .hint { font-size: 0.78rem; color: var(--muted); margin-top: 6px; }
+    .hidden { display: none !important; }
+
+    .workspace { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
+    .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
+    .toolbar select { padding: 6px 8px; font-size: 0.82rem; max-width: 235px; font-weight: 600; }
+    .speed-box { display: inline-flex; align-items: center; gap: 5px; font-size: 0.8rem; color: var(--muted); background: #f8fafc; padding: 4px 9px; border-radius: 8px; border: 1px solid var(--border); }
+    .reader-box { border-radius: 10px; padding: 4px 6px; transition: background 0.2s; }
+    .reader-box.speaking-all { background: #f0fdf4; }
+    .reader-title { font-size: 1.32rem; line-height: 1.4; margin: 0 0 14px; font-weight: 800; color: #0f172a; }
+    .para-block { margin-bottom: 16px; }
+    .hr-para { font-size: 1.08rem; line-height: 1.9; margin: 0; color: #0f172a; }
+    .en-para { margin: 6px 0 0; padding: 9px 12px; background: #f8fafc; border-left: 3px solid var(--primary); border-radius: 0 8px 8px 0; font-size: 0.93rem; color: #334155; }
+    .sentence { border-radius: 5px; padding: 2px 0; transition: background 0.15s; }
+    .sentence.selected { background: var(--sent-hl); }
+    .word { cursor: pointer; border-radius: 4px; padding: 1px 2px; }
+    .word:hover { background: #e0f2fe; color: #0369a1; }
+    .word.selected { background: var(--primary); color: #fff; font-weight: 600; }
+
+    .inspector { position: sticky; top: 14px; }
+    .inspector-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .inspector-title { font-size: 0.85rem; font-weight: 700; color: var(--muted); }
+    .close-mobile-btn { display: none; background: #f1f5f9; color: var(--text); padding: 4px 10px; border-radius: 8px; }
+    .word-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
+    .clicked-word { font-size: 1.36rem; font-weight: 800; color: var(--primary); word-break: break-word; }
+    .lemma-tag { font-size: 0.82rem; color: #475569; background: #f1f5f9; padding: 3px 8px; border-radius: 6px; display: inline-block; margin-top: 4px; }
+    .section-box { margin-bottom: 14px; }
+    .section-label { font-size: 0.78rem; font-weight: 700; color: var(--muted); margin-bottom: 5px; display: flex; align-items: center; justify-content: space-between; }
+    .dict-entry { margin-bottom: 6px; font-size: 0.93rem; }
+    .pos-tag { display: inline-block; font-size: 0.72rem; font-weight: 700; color: #0369a1; background: #e0f2fe; padding: 1px 6px; border-radius: 4px; margin-right: 6px; }
+    .sent-hr-box { background: #fefce8; border: 1px solid #fef08a; border-radius: 10px; padding: 10px 12px; font-size: 0.93rem; margin-bottom: 8px; }
+    .sent-en-box { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 10px 12px; font-size: 0.95rem; font-weight: 500; color: #0f172a; }
+    .empty-state { text-align: center; color: var(--muted); padding: 28px 12px; font-size: 0.92rem; }
+
+    @media (max-width: 860px) {
+      .workspace { grid-template-columns: 1fr; }
+      .inspector {
+        position: fixed; left: 0; right: 0; bottom: 0; top: auto; margin: 0;
+        border-radius: 18px 18px 0 0; border-bottom: none;
+        box-shadow: 0 -8px 28px rgba(15,23,42,0.18); max-height: 58vh; overflow-y: auto;
+        z-index: 100; transform: translateY(105%); transition: transform 0.22s ease;
+      }
+      .inspector.mobile-open { transform: translateY(0); }
+      .close-mobile-btn { display: inline-flex; }
+      body.sheet-open { padding-bottom: 60vh; }
+    }
+  </style>
+</head>
+<body>
+  <audio id="sharedAudio" referrerpolicy="no-referrer" preload="none" style="display:none;"></audio>
+
+  <div class="app">
+    <header>
+      <h1>🇭🇷 크로아티아어 리더 & 단어·문장 번역기</h1>
+      <div class="row">
+        <span id="jsBadge" class="pill">🔴 로딩 중</span>
+        <button type="button" id="apiToggleBtn" class="btn-outline btn-sm">⚙️ Gemini API 키</button>
+      </div>
+    </header>
+
+    <div id="apiPanel" class="card hidden">
+      <div class="row">
+        <input type="password" id="apiKeyInput" placeholder="AIzaSy... (없어도 무료 작동)" style="flex:1; min-width:210px;" />
+        <button type="button" id="saveKeyBtn" class="btn-primary btn-sm">저장</button>
+        <button type="button" id="clearKeyBtn" class="btn-secondary btn-sm">삭제</button>
+      </div>
+      <div class="hint">🔒 키는 내 브라우저에만 저장됩니다. (AI 성우는 무료 하루 10회 제한 / 공통 표준 음성은 무제한)</div>
+    </div>
+
+    <div class="card">
+      <div class="tabs">
+        <button type="button" id="tabUrlBtn" class="tab-btn active">🌐 뉴스 링크(URL)로 열기</button>
+        <button type="button" id="tabTextBtn" class="tab-btn">📝 크로아티아어 글 직접 입력</button>
+      </div>
+
+      <div id="urlPane">
+        <form id="urlForm" class="row">
+          <input type="url" id="urlInput" placeholder="뉴스 기사 링크(URL)를 붙여넣으세요" autocomplete="off" />
+          <button type="submit" id="openUrlBtn" class="btn-primary">📖 뉴스 리더로 열기</button>
+          <button type="button" id="clearUrlBtn" class="btn-secondary">지우기</button>
+        </form>
+        <div class="hint">뉴스 기사 주소를 붙여넣으면 광고·쿠키 팝업을 빼고 순수 기사 본문만 띄웁니다.</div>
+      </div>
+
+      <div id="textPane" class="hidden">
+        <textarea id="textInput" placeholder="크로아티아어 기사나 일기, 문장을 붙여넣거나 직접 쓰세요."></textarea>
+        <div class="row" style="margin-top:10px;">
+          <button type="button" id="openTextBtn" class="btn-primary">📖 이 글 리더로 열기</button>
+          <button type="button" id="sampleBtn" class="btn-secondary">✨ 예문 바로 열기</button>
+          <button type="button" id="clearTextBtn" class="btn-secondary">지우기</button>
+        </div>
+      </div>
+
+      <div id="statusMsg" class="status"></div>
+    </div>
+
+    <div id="editCard" class="card hidden">
+      <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+        <strong>✏️ 원문 직접 다듬기</strong>
+        <button type="button" id="closeEditBtn" class="btn-secondary btn-sm">닫기</button>
+      </div>
+      <textarea id="editTextarea" style="min-height:170px;"></textarea>
+      <div class="row" style="margin-top:8px;">
+        <button type="button" id="applyEditBtn" class="btn-primary btn-sm">수정 내용 리더에 반영</button>
+      </div>
+    </div>
+
+    <div id="workspace" class="workspace hidden">
+      <div class="card">
+        <div class="toolbar">
+          <button type="button" id="playAllBtn" class="btn-tts btn-sm">▶ 전체 듣기</button>
+          <button type="button" id="stopAllBtn" class="btn-secondary btn-sm">⏹ 정지</button>
+          <button type="button" id="toggleEnBtn" class="btn-outline btn-sm">📖 문단별 영어 해석</button>
+          <button type="button" id="openEditBtn" class="btn-outline btn-sm">✏️ 원문 다듬기</button>
+          <div class="speed-box">
+            <span>속도</span>
+            <input type="range" id="rateSlider" min="0.7" max="1.3" step="0.1" value="1.0" />
+            <strong id="rateVal">1.0x</strong>
+          </div>
+          <select id="voiceSelect" title="음성 선택 (PC·모바일 동일)">
+            <option value="GOOGLE" selected>🌐 공통 표준 음성 (무제한 · PC/폰 동일)</option>
+            <option value="Orus">👨 AI 남성 · Orus (하루 10회 무료)</option>
+            <option value="Puck">👨 AI 남성 · Puck (하루 10회 무료)</option>
+            <option value="Aoede">👩 AI 여성 · Aoede (하루 10회 무료)</option>
+            <option value="Kore">👩 AI 여성 · Kore (하루 10회 무료)</option>
+            <option value="DEVICE">📱 기기 기본 음성 (오프라인 무제한)</option>
+          </select>
+        </div>
+        <div id="readerBox" class="reader-box">
+          <div id="readerContent"></div>
+        </div>
+        <div class="hint">💡 [▶ 전체 듣기] 중에도 오디오가 끊기지 않은 채 단어를 눌러 뜻과 문장 해석을 바로 확인할 수 있습니다.</div>
+      </div>
+
+      <div id="inspector" class="card inspector">
+        <div class="inspector-header">
+          <span class="inspector-title">🔍 단어 사전 & 문장 해석</span>
+          <button type="button" id="closeSheetBtn" class="close-mobile-btn">✕ 닫기</button>
+        </div>
+        <div id="inspectorEmpty" class="empty-state">왼쪽 크로아티아어 본문에서<br />궁금한 <strong>단어</strong>를 클릭해 보세요!</div>
+        <div id="inspectorBody" class="hidden">
+          <div class="word-head">
+            <div>
+              <div id="clickedWordEl" class="clicked-word"></div>
+              <div id="lemmaTagEl" class="lemma-tag hidden"></div>
+            </div>
+            <button type="button" id="speakWordBtn" class="btn-tts btn-sm">🔊 단어</button>
+          </div>
+          <div class="section-box">
+            <div class="section-label"><span>📚 단어 사전적 뜻</span></div>
+            <div id="wordMeaningsEl">불러오는 중...</div>
+          </div>
+          <div class="section-box" style="margin-bottom:0;">
+            <div class="section-label">
+              <span>💬 해당 문장 (크로아티아어)</span>
+              <button type="button" id="speakSentBtn" class="btn-tts btn-sm">🔊 문장 듣기</button>
+            </div>
+            <div id="sentenceHrEl" class="sent-hr-box"></div>
+            <div class="section-label"><span>🇬🇧 문장 영어 번역</span></div>
+            <div id="sentenceEnEl" class="sent-en-box">번역 중...</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 1단계 진단 스크립트 -->
+  <script>
+    (function () {
+      var b = document.getElementById("jsBadge");
+      if (b) { b.textContent = "🟡 초기화 중"; b.className = "pill warn"; }
+      window.onerror = function (msg, src, line) {
+        if (b) { b.textContent = "🔴 오류(" + line + "줄): " + msg; b.className = "pill"; }
+      };
+    })();
+  </script>
+
+  <!-- 2단계 메인 앱 스크립트 -->
+  <script>
+  (function () {
+    var STORAGE_KEY = "hr_reader_gemini_key";
+    var VOICE_PREF_KEY = "hr_reader_voice_pref_v2";
+    var memKey = "";
+    var memVoice = "GOOGLE";
+
+    var currentTitle = "";
+    var currentParagraphs = [];
+    var flatSentences = [];
+    var fullEnVisible = false;
+
+    var wordCache = {};
+    var sentCache = {};
+    var paraEnCache = {};
+    var audioCache = {};
+
+    var selectedWord = "";
+    var selectedSentIdx = -1;
+    var isPlayingAll = false;
+    var playRunId = 0;
+
+    var SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+    function $(id) { return document.getElementById(id); }
+    function getSharedAudio() { return $("sharedAudio"); }
+
+    function safeGet(k, fallback) {
+      try { return localStorage.getItem(k) || fallback; } catch (e) { return fallback; }
+    }
+    function safeSet(k, v) {
+      try { localStorage.setItem(k, v); } catch (e) {}
+    }
+    function safeRemove(k) {
+      try { localStorage.removeItem(k); } catch (e) {}
+    }
+
+    function getApiKey() { return $("apiKeyInput").value.trim() || safeGet(STORAGE_KEY, memKey); }
+
+    function updateApiBtn() {
+      var has = Boolean(getApiKey());
+      $("apiToggleBtn").textContent = has ? "⚙️ Gemini AI 활성 ✓" : "⚙️ Gemini API 키";
+      $("apiToggleBtn").classList.toggle("active", has);
+    }
+
+    async function fetchWithTimeout(url, opts, ms) {
+      var ctrl = new AbortController();
+      var timer = setTimeout(function () { ctrl.abort(); }, ms || 10000);
+      try {
+        var o = Object.assign({}, opts || {}, { signal: ctrl.signal });
+        return await fetch(url, o);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function decodeHtmlEntities(str) {
+      var doc = new DOMParser().parseFromString(str, "text/html");
+      return doc.documentElement.textContent || str;
+    }
+
+    // =========================================================
+    // 3중 음성 엔진: ① 무제한 공통 표준 음성 ② AI 성우 ③ 기기 기본
+    // =========================================================
+    // iOS Safari: unlock the SAME media element, but finish the silent clip
+    // before assigning the real TTS source. This prevents the silent clip's
+    // ended event from instantly completing the article playback.
+    function unlockMobileAudio() {
+      var audio = getSharedAudio();
+      try {
+        audio.pause();
+        audio.onended = null;
+        audio.onerror = null;
+        audio.removeAttribute("src");
+        audio.src = SILENT_WAV;
+        audio.load();
+        var p = audio.play();
+        if (p && typeof p.then === "function") {
+          return p.then(function () {
+            audio.pause();
+            try { audio.currentTime = 0; } catch (e) {}
+            return true;
+          }).catch(function () {
+            // Some browsers reject the silent clip; actual playback will still
+            // be attempted and will report its own failure if it is blocked.
+            return false;
+          });
+        }
+        return Promise.resolve(true);
+      } catch (e) {
+        return Promise.resolve(false);
+      }
+    }
+
+    function base64ToUint8Array(b64) {
+      var bin = atob(b64);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return bytes;
+    }
+
+    function pcmToWavUrl(base64Pcm, sampleRate) {
+      var pcm = base64ToUint8Array(base64Pcm);
+      var rate = sampleRate || 24000;
+      var header = new ArrayBuffer(44);
+      var view = new DataView(header);
+      function writeStr(off, s) {
+        for (var i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+      }
+      writeStr(0, "RIFF");
+      view.setUint32(4, 36 + pcm.length, true);
+      writeStr(8, "WAVE");
+      writeStr(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, rate, true);
+      view.setUint32(28, rate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, "data");
+      view.setUint32(40, pcm.length, true);
+      return URL.createObjectURL(new Blob([header, pcm], { type: "audio/wav" }));
+    }
+
+    function splitForGoogleTts(text) {
+      var maxLen = 170;
+      var clean = text.replace(/\s+/g, " ").trim();
+      if (!clean) return [];
+      if (clean.length <= maxLen) return [clean];
+
+      var sents = splitSentences(clean);
+      var chunks = [];
+      sents.forEach(function (s) {
+        if (s.length <= maxLen) {
+          chunks.push(s);
+          return;
+        }
+        var words = s.split(" ");
+        var cur = "";
+        words.forEach(function (w) {
+          if ((cur + " " + w).trim().length <= maxLen) {
+            cur = (cur + " " + w).trim();
+          } else {
+            if (cur) chunks.push(cur);
+            cur = w;
+          }
+        });
+        if (cur) chunks.push(cur);
+      });
+      return chunks;
+    }
+
+    function playGoogleTtsText(text, runId, onAllFinished) {
+      var chunks = splitForGoogleTts(text);
+      var audio = getSharedAudio();
+      var idx = 0;
+      var fallbackStarted = false;
+      var completed = false;
+
+      function finish(ok, error) {
+        if (completed) return;
+        completed = true;
+        audio.onended = null;
+        audio.onerror = null;
+        if (typeof onAllFinished === "function") onAllFinished(ok, error || null);
+        else if (!ok && error) $("statusMsg").textContent = "⚠️ 음성 재생 실패: " + error;
+      }
+
+      function fallbackToDevice(reason) {
+        if (runId !== playRunId || fallbackStarted || completed) return;
+        fallbackStarted = true;
+        audio.onended = null;
+        audio.onerror = null;
+        audio.pause();
+        var remaining = chunks.slice(idx).join(" ").trim();
+        if (!remaining) {
+          finish(true);
+          return;
+        }
+        $("statusMsg").textContent = "ℹ️ 공통 음성 연결이 원활하지 않아 기기 음성으로 이어서 재생합니다.";
+        speakDeviceSingle(remaining, function (ok, error) {
+          if (runId !== playRunId) return;
+          finish(ok, ok ? null : (error || reason || "기기 음성 재생 실패"));
+        });
+      }
+
+      if (!chunks.length) {
+        finish(false, "재생할 본문이 비어 있습니다.");
+        return;
+      }
+
+      // 이전 소스의 이벤트가 새 큐에 섞이지 않도록 초기화합니다.
+      audio.pause();
+      audio.onended = null;
+      audio.onerror = null;
+
+      function playNextChunk() {
+        if (runId !== playRunId || completed) return;
+        if (idx >= chunks.length) {
+          finish(true);
+          return;
+        }
+
+        var part = chunks[idx];
+        var ttsUrl = "https://translate.google.com/translate_tts?ie=UTF-8&tl=hr&client=tw-ob&q=" + encodeURIComponent(part);
+        var eventHandled = false;
+
+        audio.onended = function () {
+          if (eventHandled || runId !== playRunId || completed) return;
+          eventHandled = true;
+          idx++;
+          playNextChunk();
+        };
+        audio.onerror = function () {
+          if (eventHandled || runId !== playRunId || completed) return;
+          eventHandled = true;
+          fallbackToDevice("Google TTS 오디오 오류");
+        };
+
+        try {
+          audio.src = ttsUrl;
+          audio.playbackRate = parseFloat($("rateSlider").value) || 1.0;
+          audio.load();
+          var p = audio.play();
+          if (p && typeof p.catch === "function") {
+            p.catch(function (err) {
+              if (eventHandled || runId !== playRunId || completed) return;
+              eventHandled = true;
+              fallbackToDevice((err && err.message) || "브라우저가 오디오 재생을 거부했습니다.");
+            });
+          }
+        } catch (e) {
+          if (!eventHandled) {
+            eventHandled = true;
+            fallbackToDevice(e.message || "Google TTS 재생 오류");
+          }
+        }
+      }
+
+      playNextChunk();
+    }
+
+    async function fetchGeminiAudioUrl(text, voiceName, apiKey, runId) {
+      var ck = voiceName + "::" + text;
+      if (audioCache[ck]) return { url: audioCache[ck], error: null, isDailyLimit: false };
+
+      var prompt =
+        "Read the following Croatian/Bosnian text aloud naturally in standard Ijekavian pronunciation, " +
+        "keeping one consistent voice from start to finish without adding or translating any words:\n\n" + text;
+
+      var endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=" + encodeURIComponent(apiKey);
+      var bodyStr = JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: voiceName }
+            }
+          }
+        }
+      });
+
+      try {
+        if (runId !== undefined && runId !== playRunId) return { url: null, error: "cancelled", isDailyLimit: false };
+        var res = await fetchWithTimeout(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: bodyStr
+        }, 25000);
+
+        if (!res.ok) {
+          var errObj = await res.json().catch(function () { return {}; });
+          var msg = (errObj.error && errObj.error.message) || ("HTTP " + res.status);
+          var isDaily = res.status === 429 && (/per day|free_tier_requests|limit:\s*10/i.test(msg));
+          return { url: null, error: msg, isDailyLimit: isDaily };
+        }
+
+        var data = await res.json();
+        var parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+        var audioPart = parts.find(function (p) { return p.inlineData && p.inlineData.data; });
+        if (!audioPart) return { url: null, error: "오디오 데이터가 비어 있습니다.", isDailyLimit: false };
+
+        var mime = audioPart.inlineData.mimeType || "audio/L16;rate=24000";
+        var b64 = audioPart.inlineData.data;
+        var blobUrl = "";
+
+        if (/pcm|L16/i.test(mime)) {
+          var rateMatch = mime.match(/rate=(\d+)/i);
+          var rate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
+          blobUrl = pcmToWavUrl(b64, rate);
+        } else {
+          var rawBytes = base64ToUint8Array(b64);
+          blobUrl = URL.createObjectURL(new Blob([rawBytes], { type: mime }));
+        }
+
+        audioCache[ck] = blobUrl;
+        return { url: blobUrl, error: null, isDailyLimit: false };
+      } catch (e) {
+        return { url: null, error: e.message || "네트워크 오류", isDailyLimit: false };
+      }
+    }
+
+    function speakDeviceSingle(text, onDone) {
+      var cleanText = String(text || "").trim();
+      function finish(ok, error) {
+        if (typeof onDone === "function") onDone(ok, error || null);
+      }
+      if (!cleanText) { finish(false, "재생할 텍스트가 비어 있습니다."); return; }
+      if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === "undefined") {
+        finish(false, "이 브라우저는 기기 음성 재생을 지원하지 않습니다.");
+        return;
+      }
+      try {
+        window.speechSynthesis.cancel();
+        var u = new SpeechSynthesisUtterance(cleanText);
+        var settled = false;
+        u.lang = "hr-HR";
+        u.rate = parseFloat($("rateSlider").value) || 1.0;
+        var voices = window.speechSynthesis.getVoices() || [];
+        var hr = voices.find(function (v) { return /^hr(-|_|$)/i.test(v.lang); }) ||
+                 voices.find(function (v) { return /^(hr|bs|sr)/i.test(v.lang); });
+        if (hr) u.voice = hr;
+        u.onend = function () {
+          if (settled) return;
+          settled = true;
+          finish(true);
+        };
+        u.onerror = function (event) {
+          if (settled) return;
+          settled = true;
+          var reason = event && (event.error || event.message);
+          finish(false, reason ? String(reason) : "기기 음성 엔진 오류");
+        };
+        window.speechSynthesis.speak(u);
+      } catch (e) {
+        finish(false, e.message || "기기 음성 재생 오류");
+      }
+    }
+
+    function stopAllAudio() {
+      playRunId++;
+      isPlayingAll = false;
+      try {
+        var audio = getSharedAudio();
+        audio.pause();
+        audio.onended = null;
+        audio.onerror = null;
+        audio.currentTime = 0;
+      } catch (e) {}
+      try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) {}
+      $("playAllBtn").textContent = "▶ 전체 듣기";
+      $("speakWordBtn").textContent = "🔊 단어";
+      $("speakSentBtn").textContent = "🔊 문장 듣기";
+      $("readerBox").classList.remove("speaking-all");
+    }
+
+    async function speakSingleItem(text, triggerBtn, defaultBtnLabel) {
+      if (!text) return;
+      stopAllAudio();
+      var runId = ++playRunId;
+      await unlockMobileAudio();
+      if (runId !== playRunId) return;
+
+      var voiceName = $("voiceSelect").value;
+      var apiKey = getApiKey();
+      var audio = getSharedAudio();
+      var done = function (ok, error) {
+        if (runId !== playRunId) return;
+        if (!ok) $("statusMsg").textContent = "⚠️ 음성 재생 실패: " + (error || "알 수 없는 오류");
+      };
+
+      if (voiceName === "GOOGLE") {
+        playGoogleTtsText(text, runId, done);
+        return;
+      }
+      if (voiceName === "DEVICE") {
+        speakDeviceSingle(text, done);
+        return;
+      }
+      if (!apiKey) {
+        $("statusMsg").textContent = "ℹ️ Gemini API 키가 없어 [🌐 공통 표준 음성]으로 재생합니다.";
+        playGoogleTtsText(text, runId, done);
+        return;
+      }
+
+      if (triggerBtn) triggerBtn.textContent = "⏳ 로딩...";
+      var res = await fetchGeminiAudioUrl(text, voiceName, apiKey, runId);
+      if (runId !== playRunId) return;
+      if (triggerBtn && defaultBtnLabel) triggerBtn.textContent = defaultBtnLabel;
+
+      if (res.url) {
+        var settled = false;
+        function fallback(reason) {
+          if (settled || runId !== playRunId) return;
+          settled = true;
+          audio.onended = null;
+          audio.onerror = null;
+          $("statusMsg").textContent = "ℹ️ AI 음성 재생에 실패해 공통 음성으로 전환합니다.";
+          playGoogleTtsText(text, runId, done);
+        }
+        audio.onended = function () {
+          if (settled || runId !== playRunId) return;
+          settled = true;
+          audio.onended = null;
+          audio.onerror = null;
+        };
+        audio.onerror = function () { fallback("AI 오디오 오류"); };
+        audio.src = res.url;
+        audio.playbackRate = parseFloat($("rateSlider").value) || 1.0;
+        audio.load();
+        audio.play().catch(function () { fallback("브라우저 재생 차단"); });
+      } else {
+        if (res.isDailyLimit) {
+          $("statusMsg").textContent = "⚠️ Gemini AI 성우 무료 한도 초과 → 공통 표준 음성으로 재생합니다.";
+        } else {
+          $("statusMsg").textContent = "⚠️ AI 성우 호출 실패 → 공통 표준 음성으로 재생합니다.";
+        }
+        playGoogleTtsText(text, runId, done);
+      }
+    }
+
+    function buildFullArticleText() {
+      var all = [];
+      if (currentTitle && currentTitle.trim()) all.push(currentTitle.trim());
+      currentParagraphs.forEach(function (p) {
+        if (p && p.trim()) all.push(p.trim());
+      });
+      return all.join("\n\n");
+    }
+
+    async function startPlayAll() {
+      var fullText = buildFullArticleText();
+      if (!fullText) return;
+
+      stopAllAudio();
+      var runId = ++playRunId;
+      await unlockMobileAudio();
+      if (runId !== playRunId) return;
+
+      isPlayingAll = true;
+      var voiceName = $("voiceSelect").value;
+      var apiKey = getApiKey();
+      var audio = getSharedAudio();
+      $("readerBox").classList.add("speaking-all");
+
+      function finishAll(ok, error) {
+        if (runId !== playRunId) return;
+        stopAllAudio();
+        if (ok) {
+          $("statusMsg").textContent = "✅ 전체 낭독이 완료되었습니다.";
+        } else {
+          $("statusMsg").textContent = "❌ 전체 낭독이 중단되었습니다: " + (error || "음성 재생 오류");
+        }
+      }
+
+      function playGoogleFallback(message) {
+        if (message) $("statusMsg").textContent = message;
+        $("playAllBtn").textContent = "⏸ 정지";
+        playGoogleTtsText(fullText, runId, finishAll);
+      }
+
+      if (voiceName === "GOOGLE") {
+        $("playAllBtn").textContent = "⏸ 정지";
+        $("statusMsg").textContent = "🔊 공통 표준 음성 낭독 중 — 재생 중에도 단어를 눌러 뜻을 확인할 수 있습니다.";
+        playGoogleTtsText(fullText, runId, finishAll);
+        return;
+      }
+
+      if (voiceName === "DEVICE") {
+        $("playAllBtn").textContent = "⏸ 정지";
+        $("statusMsg").textContent = "🔊 기기 기본 음성 낭독 중 — 재생 중에도 단어를 눌러 뜻을 확인할 수 있습니다.";
+        speakDeviceSingle(fullText, finishAll);
+        return;
+      }
+
+      if (!apiKey) {
+        playGoogleFallback("ℹ️ Gemini API 키가 없어 공통 표준 음성으로 전체 낭독합니다.");
+        return;
+      }
+
+      // Gemini TTS 요청은 한 번에 약 3,800자까지만 보냅니다.
+      // 그보다 긴 기사는 앞부분만 읽지 않고, 전체 문장을 공통 음성으로 전환합니다.
+      if (fullText.length > 3800) {
+        playGoogleFallback("ℹ️ 기사가 길어 AI 성우의 일부 누락을 방지하기 위해 전체 공통 음성으로 낭독합니다.");
+        return;
+      }
+
+      $("playAllBtn").textContent = "⏳ 음성 생성 중...";
+      $("statusMsg").textContent = "🎙️ [" + voiceName + "] 성우가 기사 전체 음성을 준비하는 중입니다...";
+      var res = await fetchGeminiAudioUrl(fullText, voiceName, apiKey, runId);
+      if (!isPlayingAll || runId !== playRunId) return;
+
+      if (!res.url) {
+        var fallbackMessage = res.isDailyLimit
+          ? "⚠️ Gemini AI 성우 일일 한도 초과 — 전체 공통 음성으로 전환합니다."
+          : "⚠️ AI 성우 생성 실패 — 전체 공통 음성으로 전환합니다.";
+        playGoogleFallback(fallbackMessage);
+        return;
+      }
+
+      var settled = false;
+      function fallbackFromGemini(reason) {
+        if (settled || runId !== playRunId) return;
+        settled = true;
+        audio.onended = null;
+        audio.onerror = null;
+        playGoogleFallback("ℹ️ AI 음성 재생에 실패해 전체 공통 음성으로 다시 재생합니다.");
+      }
+
+      $("playAllBtn").textContent = "⏸ 정지";
+      $("statusMsg").textContent = "🔊 [" + voiceName + "] AI 성우 낭독 중 — 재생 중에도 단어를 눌러 뜻을 확인할 수 있습니다.";
+      audio.onended = function () {
+        if (settled || runId !== playRunId) return;
+        settled = true;
+        audio.onended = null;
+        audio.onerror = null;
+        finishAll(true);
+      };
+      audio.onerror = function () { fallbackFromGemini("AI 오디오 오류"); };
+      audio.src = res.url;
+      audio.playbackRate = parseFloat($("rateSlider").value) || 1.0;
+      audio.load();
+      audio.play().catch(function () { fallbackFromGemini("브라우저 재생 차단"); });
+    }
+
+    // =========================================================
+    // 6-경로 병렬 레이스 + 본문 검증 스마트 뉴스 추출 엔진
+    // =========================================================
+    function splitSentences(p) {
+      var safe = p
+        .replace(/(\d+)\.(?=\s*[a-zčćđšž\d])/g, "$1§DOT§")
+        .replace(/\b(dr|mr|prof|npr|itd|tzv|g|god|st|ul|br|sl|str|tj|sv)\./gi, "$1§DOT§");
+      var parts = safe.match(/[^.!?]+(?:[.!?]+["”»)]*|$)/g) || [safe];
+      return parts.map(function (s) { return s.replace(/§DOT§/g, ".").trim(); }).filter(Boolean);
+    }
+
+    function normalizeForCompare(str) {
+      return String(str || "")
+        .toLowerCase()
+        .replace(/[^a-z0-9čćđšžà-öø-ÿ]/g, "");
+    }
+
+    function isDuplicateTitle(paragraph, title) {
+      if (!title || title.length < 15) return false;
+      var np = normalizeForCompare(paragraph);
+      var nt = normalizeForCompare(title);
+      if (!np || !nt) return false;
+      if (np === nt) return true;
+      if (np.length <= nt.length * 1.15 && np.length >= nt.length * 0.75) {
+        if (np.indexOf(nt.slice(0, Math.floor(nt.length * 0.75))) !== -1) return true;
+        if (nt.indexOf(np.slice(0, Math.floor(np.length * 0.75))) !== -1) return true;
+      }
+      return false;
+    }
+
+    function isBlockPage(text) {
+      if (!text) return true;
+      var lower = text.toLowerCase();
+      if (lower.indexOf("cf-browser-verification") !== -1) return true;
+      if (lower.indexOf("attention required! | cloudflare") !== -1) return true;
+      if (lower.indexOf("just a moment...") !== -1 && lower.indexOf("cloudflare") !== -1) return true;
+      if (lower.indexOf("enable javascript and cookies to continue") !== -1) return true;
+      if (lower.indexOf("access denied") !== -1 && text.length < 3000) return true;
+      return false;
+    }
+
+    var ALWAYS_BOILERPLATE = [
+      // GDPR / consentmanager / Didomi / IAB cookie-consent screens
+      "pristanak za kolacice", "obradu podataka", "consentmanager", "cookie banner",
+      "povuci vasu privolu", "vasu privolu", "neosjetljivim informacijama s vaseg uredaja",
+      "pohrana i/ili pristup podacima", "odabir oglasavanja", "personalizirano oglasavanje",
+      "personaliziranog oglasavanja", "personaliziranje sadrzaja", "personaliziranog sadrzaja",
+      "mjerenje performansi oglasavanja", "preciznih geolokacijskih podataka",
+      "razumijevanje publike kroz statistiku", "popis iab dobavljaca",
+      "vase podatke obradujemo", "ovi kolacici nuzni", "ove kolacice mogu postaviti",
+      "ova kategorija ukljucuje podatke", "oglasavanje prikazano na ovoj usluzi",
+      "podaci o vasoj aktivnosti na ovoj usluzi", "informacije o tome koje vam se oglasavanje",
+      "informacije o tome koji vam je sadrzaj prikazan", "uz vas pristanak",
+      "vas uredaj moze se razlikovati", "ne mozete se protiviti tehnologijama za pracenje",
+      "ne pohranjuju izravno osobne podatke", "popis trecih strana koje postavljaju kolacice",
+      "odbij sve", "potvrdi moj odabir", "with your consent, we and our", "legitimate business interest",
+      // Comments, moderation forms and registration prompts
+      "pridruzi se raspravi", "procitaj komentare", "budi prvi koji ce ostaviti komentar",
+      "posalji komentar", "prijava neprikladnog sadrzaja", "vidio/la si neprimjeren",
+      "objasnjenje spam provjera", "komentiranje na", "pravilima komentiranja",
+      "odgovorni ste za sve napisano u komentaru", "registriranim korisnicima",
+      // Player controls, app banners, subscriptions and publisher notices
+      "shortcuts open/close", "fullscreen/exit fullscreen", "increase caption size",
+      "press shift question mark", "keyboard shortcuts", "volume 0%", "0 seconds of",
+      "vlasnik autorskih prava", "zabranjeno preuzimanje sadrzaja",
+      "bez dozvole izdavaca", "sva prava pridrzana", "all rights reserved",
+      "member of united media", "hrt.hr nije odgovoran za sadrzaje eksternih izvora",
+      "pratite putem aplikacija", "skini aplikaciju za najbolje iskustvo",
+      "odaberi temu koju zelis pratiti", "net i voyo",
+      "prijavite se na net.hr", "najbolje filmove na voyo", "ususkaj se uz najbolje filmove"
+    ];
+
+    function foldNoiseText(value) {
+      return String(value || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d")
+        .toLowerCase()
+        .replace(/[’‘]/g, "'")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function hasSentenceEnding(text) {
+      return /[.!?…][\s"'»”’\])}]*$/.test(String(text || "").trim());
+    }
+
+    function isNonArticleParagraph(text, title) {
+      var t = String(text || "").replace(/\s+/g, " ").trim();
+      var lower = t.toLowerCase();
+      var folded = foldNoiseText(t);
+      if (t.length < 22) return true;
+      if (isDuplicateTitle(t, title)) return true;
+      if (lower.indexOf("[](") !== -1) return true;
+
+      for (var a = 0; a < ALWAYS_BOILERPLATE.length; a++) {
+        if (folded.indexOf(ALWAYS_BOILERPLATE[a]) !== -1) return true;
+      }
+
+      // Time-stamped latest-news feeds (common on HRT) are not article prose.
+      if (/^prije\s+\d+\s*(?:min|minuta|minute|sat|sata|dan|dana)\b/i.test(folded)) return true;
+      if (/^\s*\\?#{1,6}\s/.test(t)) return true;
+
+      // Publisher labels followed by a slash are recommendation/card headlines.
+      if (/^(?:net|rtl|zena|\u017eena|klik)\s*\.?\s*hr\s*\//i.test(folded)) return true;
+      if (/^[A-ZČĆĐŠŽ0-9][A-ZČĆĐŠŽ0-9\s'’._-]{2,48}\s\/\s/.test(t)) return true;
+      if (/\b(?:kaportal|emedjimurje|ri portal|dubrova\w+ dnevnik|e zadar|sib)\s*\//i.test(folded)) return true;
+
+      // Shortcuts and video-player overlays can be returned as plain text by Jina.
+      if (/\b(?:shortcuts|open\/close|fullscreen|caption size|increase caption|exit fullscreen|keyboard shortcuts)\b/i.test(folded)) return true;
+      if (/\b(?:or\s*\?|or\s*=|or\s*\+)\s*$/i.test(folded) && folded.length < 100) return true;
+
+      // Navigation bars are often concatenated into one long, punctuation-free line.
+      var words = t.split(/\s+/).filter(Boolean);
+      var lettersOnly = t.replace(/[^A-Za-zÀ-ÖØ-öø-ÿČčĆćĐđŠšŽž]/g, "");
+      var upperOnly = t.replace(/[^A-ZČĆĐŠŽ]/g, "");
+      var upperRatio = lettersOnly.length ? upperOnly.length / lettersOnly.length : 0;
+      if (!hasSentenceEnding(t) && upperRatio > 0.72 && words.length <= 18) return true;
+      if (/^[A-ZČĆĐŠŽ]{8,}(?:[A-ZČĆĐŠŽ0-9-]+)+$/.test(t.replace(/\s+/g, ""))) return true;
+
+      // Topic tags often arrive without spaces (e.g. BiljkaBožićnaZvijezdaAdvent).
+      if (/[a-zčćđšž][A-ZČĆĐŠŽ]/.test(t) && !hasSentenceEnding(t) && t.length < 260) return true;
+
+      // A cluster of uppercase section labels separated by slashes is a link feed.
+      var slashLabels = t.match(/\b[A-ZČĆĐŠŽ][A-ZČĆĐŠŽ0-9 '’.-]{2,36}\s\/\s/g) || [];
+      if (slashLabels.length >= 2) return true;
+
+      // Standalone related-story headlines usually lack sentence punctuation.
+      // Long article paragraphs are retained; short title-like snippets are not.
+      if (!hasSentenceEnding(t) && t.length < 230 && words.length <= 26) return true;
+      if (words.length <= 12 && upperRatio > 0.45 && !hasSentenceEnding(t)) return true;
+
+      if (folded.indexOf("mi i nasi partneri") !== -1 &&
+          (folded.indexOf("kolacic") !== -1 || folded.indexOf("uredaj") !== -1 || folded.indexOf("privatnost") !== -1)) {
+        return true;
+      }
+
+      // Metadata/noise checks apply to long blocks too.
+      if (/^https?:\/\//i.test(t)) return true;
+      if (/\|\s*(foto|photo|izvor|snimio|autor)\s*:/i.test(t)) return true;
+      if (/^(foto|photo|izvor|snimio|ilustracija|piše|objavljeno|čitanje članka)\s*:/i.test(t)) return true;
+      if (/\/\s*(pixsell|cropix|hina|shutterstock|getty)\b/i.test(t)) return true;
+      if (t.indexOf("©") !== -1) return true;
+
+      var shortUi = [
+        "privacy policy", "cookie policy", "accept and close",
+        "skini aplikaciju", "preuzmi aplikaciju", "preuzmite aplikaciju",
+        "primaj sve nove vijesti", "igre na sreću", "copy link", "kopiraj link",
+        "pratite nas", "prati nas", "komentari", "kupi plus+", "postani plus+",
+        "pročitajte i", "povezane vijesti", "povezane teme", "najčitanije vijesti",
+        "najnovije vijesti", "više iz rubrike", "slične vijesti"
+      ];
+      for (var i = 0; i < shortUi.length; i++) {
+        if (folded.indexOf(foldNoiseText(shortUi[i])) !== -1) return true;
+      }
+
+      if (lettersOnly.length / Math.max(1, t.length) < 0.5) return true;
+      if (t.length >= 200) return false;
+      if (/^[A-ZČĆĐŠŽ]{2,}(?:\s+[A-ZČĆĐŠŽ0-9]{2,}){0,7}\s*[?!]?\s*$/.test(t)) return true;
+      if (/^(povezane vijesti|pročitajte više|više pročitajte|saznajte više)\b/i.test(t)) return true;
+      return false;
+    }
+
+    function cleanArticleParagraphs(title, paragraphs) {
+      var seen = {};
+      return (paragraphs || []).map(function (p) {
+        return String(p || "").replace(/\s+/g, " ").trim();
+      }).filter(function (p) {
+        var key = foldNoiseText(p);
+        if (!p || seen[key] || isNonArticleParagraph(p, title)) return false;
+        seen[key] = true;
+        return true;
+      });
+    }
+
+    function hasCredibleArticleBody(paragraphs) {
+      var credible = (paragraphs || []).filter(function (p) {
+        var t = String(p || "").trim();
+        return t.length >= 70 && /[.!?…]/.test(t) && t.split(/\s+/).length >= 9;
+      });
+      if (credible.length >= 2) return true;
+      return credible.some(function (p) { return p.length >= 100; });
+    }
+
+    function normalizeBodyToParagraphs(rawBody, title) {
+      var holder = document.createElement("div");
+      var source = String(rawBody || "").trim();
+      if (/<[a-z][\s\S]*>/i.test(source)) holder.innerHTML = source;
+      else holder.textContent = source;
+
+      holder.querySelectorAll("script, style, noscript, iframe, nav, aside, footer, figure, video, audio, [class*='related'], [class*='recommend'], [class*='promo'], [class*='advert']").forEach(function (el) {
+        el.remove();
+      });
+
+      var blocks = Array.from(holder.querySelectorAll("p, blockquote"));
+      var rawBlocks = blocks.length
+        ? blocks.map(function (el) { return el.textContent || ""; })
+        : [holder.textContent || ""];
+      var seen = {};
+      var paras = rawBlocks.map(function (p) { return p.replace(/\s+/g, " ").trim(); }).filter(function (p) {
+        if (!p || seen[p] || isNonArticleParagraph(p, title)) return false;
+        seen[p] = true;
+        return true;
+      });
+
+      // articleBody는 사이트에 따라 하나의 긴 문자열로 제공됩니다.
+      // 이 경우 문장 단위로 묶어 가독성을 회복하되 원문은 바꾸지 않습니다.
+      if (paras.length === 1 && paras[0].length > 420) {
+        var sents = splitSentences(paras[0]);
+        var grouped = [];
+        for (var i = 0; i < sents.length; i += 3) {
+          grouped.push(sents.slice(i, i + 3).join(" "));
+        }
+        paras = grouped;
+      }
+      return cleanArticleParagraphs(title, paras);
+    }
+
+    function extractEmbeddedArticle(doc) {
+      var found = null;
+      var h1 = doc.querySelector("article h1, main h1, h1");
+      var og = doc.querySelector('meta[property="og:title"]');
+      var pageTitle = (h1 && h1.textContent.replace(/\s+/g, " ").trim()) ||
+                      (og && og.getAttribute("content")) || (doc.title || "").trim();
+
+      function inspectObj(obj, depth) {
+        if (!obj || typeof obj !== "object" || depth > 8) return;
+        if (Array.isArray(obj)) {
+          obj.forEach(function (item) { inspectObj(item, depth + 1); });
+          return;
+        }
+        if (obj["@graph"]) inspectObj(obj["@graph"], depth + 1);
+
+        var types = Array.isArray(obj["@type"]) ? obj["@type"] : [obj["@type"]];
+        var isArticle = types.some(function (tp) {
+          return typeof tp === "string" && /Article|BlogPosting|NewsArticle/i.test(tp);
+        });
+
+        if (isArticle && typeof obj.articleBody === "string" && obj.articleBody.trim().length >= 80) {
+          var body = obj.articleBody.trim();
+          var headline = obj.headline ? decodeHtmlEntities(String(obj.headline)).trim() : pageTitle;
+          var headlineMatchesPage = !pageTitle || !obj.headline || isDuplicateTitle(headline, pageTitle);
+          if (headlineMatchesPage && (!found || body.length > found.body.length)) {
+            found = { title: headline, body: body, trusted: true };
+          }
+        }
+
+        // __NEXT_DATA__ can contain lists of recommended stories. Do not accept
+        // arbitrary title/content objects unless they clearly describe this page.
+        if (!isArticle && typeof obj.title === "string" && obj.title.length > 10) {
+          var candidateBody = typeof obj.content === "string" ? obj.content :
+                             (typeof obj.body === "string" ? obj.body : "");
+          var typeHint = String(obj.__typename || obj.type || obj.entityType || "");
+          var titleMatchesPage = pageTitle && isDuplicateTitle(obj.title, pageTitle);
+          var explicitlyArticle = /article|story|news/i.test(typeHint);
+          if (candidateBody && candidateBody.length >= 120 && /<(p|div)\b/i.test(candidateBody) &&
+              (pageTitle ? titleMatchesPage : explicitlyArticle)) {
+            if (!found || (!found.trusted && candidateBody.length > found.body.length)) {
+              found = {
+                title: decodeHtmlEntities(obj.title).trim(),
+                body: candidateBody,
+                trusted: !!titleMatchesPage
+              };
+            }
+          }
+        }
+
+        Object.keys(obj).forEach(function (k) {
+          if (k !== "@context" && typeof obj[k] === "object") inspectObj(obj[k], depth + 1);
+        });
+      }
+
+      doc.querySelectorAll('script[type="application/ld+json"], script#__NEXT_DATA__').forEach(function (s) {
+        try { inspectObj(JSON.parse(s.textContent), 0); } catch (e) {}
+      });
+
+      if (!found) return null;
+      var paras = normalizeBodyToParagraphs(found.body, found.title || pageTitle);
+      return paras.length ? { title: found.title || pageTitle, paragraphs: paras } : null;
+    }
+
+    function safeRemoveBadElements(doc) {
+      var hardSelectors = [
+        "script", "style", "noscript", "iframe", "svg", "video", "audio",
+        "nav", "footer", "aside", "figure", "figcaption", "picture", "form",
+        "button", "input", "select", "textarea", "[role='dialog']", "[role='navigation']",
+        "#didomi-host", "#onetrust-consent-sdk", "#cmpbox", "#cmpwrapper",
+        "[id^='cmpbox']", "[class*='consentmanager']", ".jw-controls", ".vjs-control-bar",
+        ".jwplayer", ".video-js", "[class*='player-control']"
+      ];
+      doc.querySelectorAll(hardSelectors.join(",")).forEach(function (el) {
+        if (el.matches("html, head, body, main, article, [itemprop='articleBody']")) return;
+        if (el.querySelector("[itemprop='articleBody']")) return;
+        el.remove();
+      });
+
+      // Containers dedicated to feeds, recommendation cards, comments, tags or ads.
+      var definiteNoise = [
+        "[class*='related']", "[id*='related']", "[class*='recommend']", "[id*='recommend']",
+        "[class*='most-read']", "[class*='most_read']", "[class*='popular']",
+        "[class*='latest-news']", "[class*='latest_news']", "[class*='trending']",
+        "[class*='teaser-list']", "[class*='story-list']", "[class*='article-list']",
+        "[class*='news-list']", "[class*='more-articles']", "[class*='also-read']",
+        "[class*='read-next']", "[class*='suggested']", "[class*='recirc']",
+        "[class*='sidebar']", "[class*='read-more']", "[class*='app-download']",
+        "[class*='download-app']", "[class*='follow-topic']", "[class*='subscribe']",
+        "[class*='copyright']", "[class*='comment']", "[id*='comment']",
+        "[class*='discussion']", "[id*='discussion']", "[class*='tag-cloud']",
+        "[class*='tag-list']", "[class*='topic-list']", "[class*='breadcrumb']",
+        "[class*='navbar']", "[class*='navigation']", "[class*='ticker']",
+        "[class*='carousel']", "[class*='slider']", "[class*='voyo']",
+        "[class*='news-feed']", "[class*='newsfeed']", "[class*='sponsored']",
+        "[class*='outbrain']", "[class*='taboola']"
+      ];
+      doc.querySelectorAll(definiteNoise.join(",")).forEach(function (el) {
+        if (el.matches("html, head, body, main, article, [itemprop='articleBody']")) return;
+        // Do not let a recommendation wrapper survive merely because it contains articles.
+        el.remove();
+      });
+
+      var softSelectors = [
+        "header", "[class*='cookie']", "[id*='cookie']", "[class*='didomi']", "[class*='onetrust']",
+        "[class*='consent']", "[class*='gdpr']", "[class*='share']", "[class*='social']",
+        "[class*='promo']", "[class*='banner']", "[class*='advert']", "[class*='native']",
+        "[class*='widget']", "[class*='caption']", "[class*='credit']", "[class*='embed']",
+        "[class*='app-install']", "[class*='topic-follow']", "[class*='player']"
+      ];
+      doc.querySelectorAll(softSelectors.join(",")).forEach(function (el) {
+        if (el.matches("html, head, body, main, article, [itemprop='articleBody']")) return;
+        var signature = ((el.id || "") + " " + (el.className || "")).toString().toLowerCase();
+        var pCount = el.querySelectorAll("p").length;
+        var textLength = (el.textContent || "").trim().length;
+        var clearlyUi = /(cookie|consent|gdpr|widget|promo|advert|banner|comment|discussion|native|share|social|caption|credit|embed|app-install|topic-follow|player)/.test(signature);
+        if (clearlyUi) { el.remove(); return; }
+        if (/(article|story|content|body)/.test(signature) && pCount >= 2 && textLength > 260) return;
+        if (pCount >= 4 && textLength > 650 && !/(sidebar|teaser|related|recommend|popular|latest)/.test(signature)) return;
+        el.remove();
+      });
+    }
+
+    function isNoisyContainer(el) {
+      if (!el) return false;
+      var signature = ((el.id || "") + " " + (el.className || "")).toString();
+      var noisy = /(related|recommend|most[-_ ]?read|popular|latest|trending|teaser|crosslink|story[-_ ]?list|article[-_ ]?list|news[-_ ]?list|more[-_ ]?articles|also[-_ ]?read|read[-_ ]?next|suggested|recirc|sidebar|promo|advert|banner|widget|read[-_ ]?more|comment|discussion|tag[-_ ]?(?:cloud|list)|topic[-_ ]?list|breadcrumb|navbar|navigation|ticker|carousel|slider|voyo|player|news[-_ ]?feed|sponsored|outbrain|taboola|feed|stream)/i;
+      return noisy.test(signature) || /^(ASIDE|NAV|FOOTER|HEADER|FORM)$/.test(el.tagName || "");
+    }
+
+    function hasNoisyAncestor(el, root) {
+      var cur = el;
+      while (cur) {
+        if (isNoisyContainer(cur)) return true;
+        if (cur === root) break;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+
+    function getTextLinkRatio(el, textLength) {
+      var linkedLength = 0;
+      el.querySelectorAll("a").forEach(function (a) {
+        linkedLength += (a.textContent || "").replace(/\s+/g, " ").trim().length;
+      });
+      return textLength ? linkedLength / textLength : 0;
+    }
+
+    function extractDomArticle(doc) {
+      var h1 = doc.querySelector("article h1, main h1, h1");
+      var og = doc.querySelector('meta[property="og:title"]');
+      var title = (h1 && h1.textContent.replace(/\s+/g, " ").trim()) ||
+                  (og && og.getAttribute("content")) || (doc.title || "").trim();
+
+      safeRemoveBadElements(doc);
+
+      // Remove individual link cards before candidate scoring. Inline links in
+      // genuine prose remain when they occupy only a small share of the text.
+      doc.querySelectorAll("p, li, blockquote").forEach(function (el) {
+        if (hasNoisyAncestor(el, doc.body)) { el.remove(); return; }
+        var txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+        if (!txt) return;
+        if (getTextLinkRatio(el, txt.length) >= 0.38) el.remove();
+      });
+
+      var specs = [
+        { selector: "[itemprop='articleBody']", weight: 7 },
+        { selector: "[class*='article__content'], [class*='article__text'], [class*='article__body']", weight: 6 },
+        { selector: "[class*='article-content'], [class*='article-body'], [class*='article_body']", weight: 6 },
+        { selector: "[class*='entry-content'], [class*='post-content'], [class*='single-content'], [class*='story-body']", weight: 5 },
+        { selector: "article", weight: 4 },
+        { selector: "main", weight: 1 }
+      ];
+      var candidates = [];
+      var seenRoots = new Set();
+      specs.forEach(function (spec) {
+        doc.querySelectorAll(spec.selector).forEach(function (root) {
+          if (!seenRoots.has(root)) {
+            seenRoots.add(root);
+            candidates.push({ root: root, weight: spec.weight });
+          }
+        });
+      });
+
+      var bestParas = [];
+      var bestScore = 0;
+      candidates.forEach(function (candidate) {
+        var root = candidate.root;
+        if (isNoisyContainer(root) || hasNoisyAncestor(root, doc.body)) return;
+        var seen = {};
+        var paras = [];
+        var totalChars = 0;
+
+        root.querySelectorAll("p").forEach(function (p) {
+          if (p.querySelector("p") || hasNoisyAncestor(p, root)) return;
+          var t = (p.textContent || "").replace(/\s+/g, " ").trim();
+          if (t.length < 30 || seen[t] || isNonArticleParagraph(t, title)) return;
+          if (getTextLinkRatio(p, t.length) >= 0.35) return;
+          // Card-like headlines often have no sentence-ending punctuation.
+          if (t.length < 85 && !/[.!?…][\"'»”’)]*$/.test(t) && t.split(/\s+/).length < 13) return;
+          seen[t] = true;
+          paras.push(t);
+          totalChars += t.length;
+        });
+
+        if (paras.length === 0) {
+          root.querySelectorAll("div").forEach(function (d) {
+            if (d.children.length > 2 || hasNoisyAncestor(d, root)) return;
+            var t = (d.textContent || "").replace(/\s+/g, " ").trim();
+            if (t.length < 80 || t.length > 1500 || seen[t] || isNonArticleParagraph(t, title)) return;
+            if (getTextLinkRatio(d, t.length) >= 0.30) return;
+            if (!/[.!?…][\"'»”’)]*$/.test(t) && t.split(/\s+/).length < 13) return;
+            seen[t] = true;
+            paras.push(t);
+            totalChars += t.length;
+          });
+        }
+
+        // The score rewards complete paragraphs and semantically specific roots;
+        // raw page length alone can no longer make <body> or a related-news block win.
+        var score = totalChars + paras.length * 35 + candidate.weight * 45;
+        var acceptableParagraphCount = paras.length >= 2 ||
+          (paras.length === 1 && totalChars >= 220 && candidate.weight >= 4);
+        if (acceptableParagraphCount && score > bestScore) {
+          bestScore = score;
+          bestParas = paras;
+        }
+      });
+
+      bestParas = cleanArticleParagraphs(title, bestParas);
+      if (!hasCredibleArticleBody(bestParas)) bestParas = [];
+      var finalScore = bestParas.reduce(function (sum, p) { return sum + p.length; }, 0) + bestParas.length * 35;
+      return { title: title, paragraphs: bestParas, score: finalScore };
+    }
+
+    function parseHtmlToArticle(html) {
+      var doc = new DOMParser().parseFromString(html, "text/html");
+      var embedded = extractEmbeddedArticle(doc);
+      var domArt = extractDomArticle(doc);
+
+      if (embedded) {
+        embedded.paragraphs = cleanArticleParagraphs(embedded.title || domArt.title, embedded.paragraphs);
+        if (!hasCredibleArticleBody(embedded.paragraphs)) embedded = null;
+      }
+      var embLen = embedded ? embedded.paragraphs.join("").length : 0;
+      var embScore = embedded ? embLen + embedded.paragraphs.length * 35 + 315 : 0;
+      var domLen = domArt.paragraphs.join("").length;
+      var domScore = domArt.score || (domLen + domArt.paragraphs.length * 35);
+
+      if (embedded && embLen >= 100 && (domLen === 0 || embScore >= domScore * 0.6)) {
+        return {
+          title: embedded.title || domArt.title,
+          paragraphs: embedded.paragraphs,
+          score: embScore,
+          methodLabel: "원본 데이터 감지"
+        };
+      }
+      return {
+        title: domArt.title,
+        paragraphs: domArt.paragraphs,
+        score: domArt.score || (domLen + domArt.paragraphs.length * 35),
+        methodLabel: "구조 분석 추출"
+      };
+    }
+
+    function parseJinaMarkdown(raw) {
+      var title = "";
+      var m = raw.match(/^Title:\s*(.+)$/m);
+      if (m) title = m[1].trim();
+      var idx = raw.indexOf("Markdown Content:");
+      if (idx !== -1) raw = raw.slice(idx + 17);
+
+      var seen = {};
+      var paras = raw.split(/\n+/).map(function (l) { return l.trim(); }).filter(function (l) {
+        if (!l || l[0] === "-" || l[0] === "*" || l[0] === "|") return false;
+        if (/^! ?\[[^\]]*\]\([^)]*\)$/.test(l)) return false;
+        if (/^\\?#{1,6}\s/.test(l) && l.length < 260) return false;
+        if (/^(related articles|related news|read more|more stories|najčitanije|najnovije|povezane vijesti|pročitajte i|više iz rubrike)\b/i.test(l)) return false;
+        var links = l.match(/\[[^\]]+\]\([^)]+\)/g) || [];
+        var linkChars = links.reduce(function (sum, item) {
+          var mm = item.match(/^\[([^\]]+)\]/);
+          return sum + (mm ? mm[1].length : 0);
+        }, 0);
+        if (links.length && l.length < 500 && linkChars / l.length > 0.28) return false;
+        return true;
+      }).map(function (l) {
+        return l.replace(/\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)/g, "")
+                .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+                .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+                .replace(/https?:\/\/\S+/g, "")
+                .replace(/^#+\s*/, "")
+                .replace(/\*\*/g, "")
+                .replace(/\s+/g, " ")
+                .trim();
+      }).filter(function (l) {
+        if (l.length < 25 || seen[l] || isNonArticleParagraph(l, title)) return false;
+        seen[l] = true;
+        return true;
+      });
+
+      paras = cleanArticleParagraphs(title, paras);
+      if (!hasCredibleArticleBody(paras)) paras = [];
+      var score = paras.reduce(function (s, x) { return s + x.length; }, 0) + paras.length * 35;
+      return { title: title, paragraphs: paras, score: score, methodLabel: "리더 엔진 추출" };
+    }
+
+    async function runSingleExtractor(p) {
+      try {
+        var res = await fetchWithTimeout(p.url, {}, p.timeout || 10000);
+        if (!res.ok) {
+          return { ok: false, name: p.name, reason: "HTTP " + res.status, blocked: res.status === 403 };
+        }
+
+        if (p.kind === "jina") {
+          var rawMd = await res.text();
+          if (isBlockPage(rawMd)) {
+            return { ok: false, name: p.name, reason: "보안차단", blocked: true };
+          }
+          var jParsed = parseJinaMarkdown(rawMd);
+          if (!jParsed.paragraphs.length) {
+            return { ok: false, name: p.name, reason: "본문없음", blocked: false };
+          }
+          return {
+            ok: true,
+            name: p.name,
+            title: jParsed.title,
+            paragraphs: jParsed.paragraphs,
+            score: jParsed.score,
+            methodLabel: jParsed.methodLabel + " (" + p.name + ")",
+            blocked: false
+          };
+        }
+
+        var html = "";
+        if (p.kind === "html-json") {
+          var j = await res.json();
+          html = j && j.contents ? j.contents : "";
+        } else {
+          html = await res.text();
+        }
+
+        if (!html || html.length < 400) {
+          return { ok: false, name: p.name, reason: "빈응답", blocked: false };
+        }
+        if (isBlockPage(html)) {
+          return { ok: false, name: p.name, reason: "보안차단", blocked: true };
+        }
+
+        var parsed = parseHtmlToArticle(html);
+        if (!parsed.paragraphs.length) {
+          return { ok: false, name: p.name, reason: "본문없음", blocked: false };
+        }
+
+        return {
+          ok: true,
+          name: p.name,
+          title: parsed.title,
+          paragraphs: parsed.paragraphs,
+          score: parsed.score,
+          methodLabel: parsed.methodLabel + " (" + p.name + ")",
+          blocked: false
+        };
+      } catch (e) {
+        var r = (e && e.name === "AbortError") ? "시간초과" : "연결실패";
+        return { ok: false, name: p.name, reason: r, blocked: false };
+      }
+    }
+
+    // 6개 경로를 동시에 실행하고 본문이 검증된 가장 좋은 결과를 즉시 채택
+    function raceExtractors(url, onlyNames) {
+      var allProxies = [
+        { name: "AllOrigins", kind: "html-raw", url: "https://api.allorigins.win/raw?url=" + encodeURIComponent(url), timeout: 9500 },
+        { name: "AllOriginsJSON", kind: "html-json", url: "https://api.allorigins.win/get?url=" + encodeURIComponent(url), timeout: 9500 },
+        { name: "CodeTabs", kind: "html-raw", url: "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(url), timeout: 9500 },
+        { name: "CorsLol", kind: "html-raw", url: "https://api.cors.lol/?url=" + encodeURIComponent(url), timeout: 9500 },
+        { name: "CorsProxy", kind: "html-raw", url: "https://corsproxy.io/?url=" + encodeURIComponent(url), timeout: 9500 },
+        { name: "Jina", kind: "jina", url: "https://r.jina.ai/" + url, timeout: 12000 }
+      ];
+      var proxies = onlyNames ? allProxies.filter(function (p) { return onlyNames.indexOf(p.name) !== -1; }) : allProxies;
+      if (!proxies.length) return Promise.resolve({ winner: null, logs: [] });
+
+      return new Promise(function (resolve) {
+        var settledCount = 0;
+        var finished = false;
+        var logs = [];
+        var bestHtml = null;
+        var bestJina = null;
+        var candidateTimer = null;
+
+        function finalize() {
+          if (finished) return;
+          finished = true;
+          if (candidateTimer) clearTimeout(candidateTimer);
+          var winner = null;
+          if (bestHtml && bestJina) {
+            winner = bestHtml.score >= bestJina.score * 0.92 ? bestHtml : bestJina;
+          } else {
+            winner = bestHtml || bestJina;
+          }
+          resolve({ winner: winner, logs: logs });
+        }
+
+        proxies.forEach(function (p) {
+          runSingleExtractor(p).then(function (res) {
+            if (finished) return;
+            settledCount++;
+            logs.push(res);
+
+            if (res.ok && res.paragraphs && res.paragraphs.length) {
+              if (p.kind === "jina") {
+                if (!bestJina || res.score > bestJina.score) bestJina = res;
+              } else {
+                if (!bestHtml || res.score > bestHtml.score) bestHtml = res;
+              }
+
+              var currentBest = bestHtml && bestJina
+                ? (bestHtml.score >= bestJina.score * 0.92 ? bestHtml : bestJina)
+                : (bestHtml || bestJina);
+              // Only a reasonably complete candidate starts the grace timer.
+              // During this window, other completed routes can still beat it.
+              if (currentBest && currentBest.score >= 500 && currentBest.paragraphs.length >= 3 && !candidateTimer) {
+                candidateTimer = setTimeout(finalize, 2200);
+              }
+            }
+
+            if (settledCount >= proxies.length) finalize();
+          }).catch(function (e) {
+            if (finished) return;
+            settledCount++;
+            logs.push({ ok: false, name: p.name, reason: "연결실패", error: e && e.message });
+            if (settledCount >= proxies.length) finalize();
+          });
+        });
+      });
+    }
+
+    async function cleanParagraphsWithGemini(title, paragraphs, apiKey) {
+      if (!apiKey || paragraphs.length < 2) return paragraphs;
+
+      var numbered = paragraphs.map(function (p, i) {
+        return "[" + i + "] " + p.slice(0, 320);
+      }).join("\n");
+
+      var prompt =
+        "Below are numbered text blocks extracted from a Croatian/Bosnian news webpage.\n" +
+        "Article title: " + (title || "(none)") + "\n\n" +
+        "Return ONLY the indices (keep_indices) of blocks that belong to the ACTUAL news article body.\n" +
+        "EXCLUDE: cookie/GDPR/privacy consent dialogs, video player controls/shortcuts, ad-break lines ('Tekst se nastavlja ispod oglasa'), copyright/publisher notices, duplicate article title, app download promos, photo captions, and unrelated promoted articles.\n" +
+        "EXCLUDE also: comment forms and moderation text, registration prompts, navigation menus, latest-news feeds with timestamps (for example 'prije 6 min'), tag clouds, short recommendation headlines without sentence punctuation, publisher/source labels followed by '/', NET.hr/Voyo promotional blocks, cookie-consent explanations beginning with 'Vaše podatke obrađujemo' or 'Ovi kolačići', and HRT external-source disclaimers.\n" +
+        "KEEP only complete editorial paragraphs that clearly belong to this article. A related-story headline is NOT an article paragraph, even if it mentions the same topic.\n\n" +
+        numbered;
+
+      var endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(apiKey);
+      var res = await fetchWithTimeout(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0,
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: "OBJECT",
+              properties: {
+                keep_indices: { type: "ARRAY", items: { type: "INTEGER" } }
+              },
+              required: ["keep_indices"]
+            }
+          }
+        })
+      }, 9000);
+
+      if (!res.ok) return paragraphs;
+      var data = await res.json();
+      var parsed = JSON.parse(data.candidates[0].content.parts[0].text);
+      var idxList = Array.isArray(parsed.keep_indices) ? parsed.keep_indices : [];
+
+      var seenIdx = {};
+      var cleaned = [];
+      idxList.forEach(function (idx) {
+        if (typeof idx === "number" && idx >= 0 && idx < paragraphs.length && !seenIdx[idx]) {
+          seenIdx[idx] = true;
+          cleaned.push(paragraphs[idx]);
+        }
+      });
+
+      var minimumKeep = Math.max(2, Math.ceil(paragraphs.length * 0.35));
+      return cleaned.length >= minimumKeep ? cleaned : paragraphs;
+    }
+
+    async function extractSmartArticle(url) {
+      $("statusMsg").textContent = "📰 6개 추출 경로에서 기사 본문을 동시에 탐색 중...";
+      var raced = await raceExtractors(url);
+      var winner = raced.winner;
+      var allLogs = raced.logs.slice();
+
+      var isWeak = !winner || winner.score < 500 || winner.paragraphs.length < 3;
+      var retryNames = allLogs.filter(function (x) {
+        return !x.ok && (x.reason === "시간초과" || x.reason === "연결실패" || /^HTTP 5\d\d$/.test(x.reason || ""));
+      }).map(function (x) { return x.name; });
+      retryNames = retryNames.filter(function (name, index) { return retryNames.indexOf(name) === index; });
+
+      if (isWeak && retryNames.length) {
+        $("statusMsg").textContent = "🔄 본문 후보가 불완전하거나 시간초과된 경로(" + retryNames.join(", ") + ")를 한 번 더 시도 중...";
+        var retryResult = await raceExtractors(url, retryNames);
+        retryResult.logs.forEach(function (x) {
+          x.retry = true;
+          allLogs.push(x);
+        });
+        if (retryResult.winner && (!winner || retryResult.winner.score > winner.score * 1.03)) {
+          winner = retryResult.winner;
+          winner.methodLabel += " + 실패 경로 재시도 채택";
+        }
+      }
+
+      if (!winner) {
+        var diag = allLogs.map(function (x) {
+          return x.name + (x.retry ? "(재시도)" : "") + "(" + (x.reason || "실패") + ")";
+        }).join(", ");
+        throw new Error("기사 본문을 자동 추출하지 못했습니다. [진단: " + diag + "] — 기사 본문을 복사해 [글 직접 입력] 탭에 붙여넣어 주세요.");
+      }
+
+      var title = winner.title;
+      var paragraphs = cleanArticleParagraphs(title, winner.paragraphs);
+      var methodLabel = winner.methodLabel;
+      if (!hasCredibleArticleBody(paragraphs)) {
+        throw new Error("페이지에서 실제 기사 본문을 확인하지 못했습니다. 쿠키 동의창이나 관련 기사 목록만 전달됐을 수 있습니다. 기사 본문을 복사해 [글 직접 입력] 탭을 이용해 주세요.");
+      }
+      var apiKey = getApiKey();
+      if (apiKey && paragraphs.length >= 2) {
+        try {
+          $("statusMsg").textContent = "✨ Gemini AI가 본문 외 배너·팝업·관련 기사 문단을 정밀 정제 중...";
+          var beforeClean = paragraphs;
+          var cleaned = await cleanParagraphsWithGemini(title, paragraphs, apiKey);
+          if (cleaned !== beforeClean) {
+            paragraphs = cleanArticleParagraphs(title, cleaned);
+            if (hasCredibleArticleBody(paragraphs)) methodLabel += " + AI 정제";
+          }
+        } catch (e) {
+          // Keep the structurally extracted text if the optional AI cleanup fails.
+        }
+      }
+
+      paragraphs = cleanArticleParagraphs(title, paragraphs);
+      if (!hasCredibleArticleBody(paragraphs)) {
+        throw new Error("추출 결과에서 기사 본문을 찾지 못했습니다. 링크가 쿠키/로그인 화면 또는 추천 기사만 제공하는지 확인해 주세요.");
+      }
+      return { title: title, paragraphs: paragraphs, methodLabel: methodLabel };
+    }
+
+    function tokenizeSentence(sentence, sIdx) {
+      var rx = /([A-Za-zÀ-ÖØ-öø-ÿČčĆćĐđŠšŽž]+(?:['’-][A-Za-zÀ-ÖØ-öø-ÿČčĆćĐđŠšŽž]+)*)/g;
+      var html = "", last = 0, m;
+      while ((m = rx.exec(sentence)) !== null) {
+        if (m.index > last) html += escapeHtml(sentence.slice(last, m.index));
+        var w = m[0];
+        html += '<span class="word" data-word="' + escapeHtml(w) + '" data-sidx="' + sIdx + '">' + escapeHtml(w) + "</span>";
+        last = rx.lastIndex;
+      }
+      if (last < sentence.length) html += escapeHtml(sentence.slice(last));
+      return html;
+    }
+
+    function renderReader(title, paragraphs) {
+      stopAllAudio();
+      currentTitle = title;
+      currentParagraphs = paragraphs;
+      flatSentences = [];
+      paraEnCache = {};
+      fullEnVisible = false;
+      $("toggleEnBtn").classList.remove("active");
+      $("toggleEnBtn").textContent = "📖 문단별 영어 해석";
+
+      var html = "", sCounter = 0;
+      if (title) {
+        html += '<h2 class="reader-title">';
+        splitSentences(title).forEach(function (s) {
+          flatSentences.push({ id: sCounter, pIdx: -1, text: s });
+          html += '<span class="sentence" data-sidx="' + sCounter + '">' + tokenizeSentence(s, sCounter) + "</span> ";
+          sCounter++;
+        });
+        html += "</h2>";
+      }
+      paragraphs.forEach(function (p, pIdx) {
+        html += '<div class="para-block" data-pidx="' + pIdx + '"><p class="hr-para">';
+        splitSentences(p).forEach(function (s) {
+          flatSentences.push({ id: sCounter, pIdx: pIdx, text: s });
+          html += '<span class="sentence" data-sidx="' + sCounter + '">' + tokenizeSentence(s, sCounter) + "</span> ";
+          sCounter++;
+        });
+        html += '</p><div class="en-para hidden" id="en-para-' + pIdx + '">번역 불러오는 중...</div></div>';
+      });
+
+      $("readerContent").innerHTML = html;
+      $("workspace").classList.remove("hidden");
+      $("inspectorEmpty").classList.remove("hidden");
+      $("inspectorBody").classList.add("hidden");
+      closeSheet();
+    }
+
+    async function lookupWordFree(word) {
+      var k = "D::" + word.toLowerCase();
+      if (wordCache[k]) return wordCache[k];
+      var res = await fetchWithTimeout("https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&dt=bd&q=" + encodeURIComponent(word), {}, 6000);
+      var data = await res.json();
+      var primary = data[0] ? data[0].map(function (x) { return x[0]; }).join("") : "";
+      var entries = [];
+      if (Array.isArray(data[1])) {
+        data[1].forEach(function (g) {
+          var terms = (g[1] || []).slice(0, 5);
+          if (terms.length) entries.push({ pos: g[0], terms: terms });
+        });
+      }
+      wordCache[k] = { primary: primary, entries: entries };
+      return wordCache[k];
+    }
+
+    async function translateSentFree(sent) {
+      if (sentCache[sent]) return sentCache[sent];
+      var res = await fetchWithTimeout("https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&q=" + encodeURIComponent(sent), {}, 6000);
+      var data = await res.json();
+      var en = data[0] ? data[0].map(function (x) { return x[0]; }).join("") : "";
+      sentCache[sent] = en;
+      return en;
+    }
+
+    async function lookupGemini(word, sentence, apiKey) {
+      var prompt = '크로아티아어/보스니아어 문장 속 단어 "' + word + '"를 분석하고 문장 전체를 자연스러운 영어로 번역해 주세요.\n문장: "' + sentence + '"';
+      var endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(apiKey);
+      var res = await fetchWithTimeout(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: "OBJECT",
+              properties: {
+                lemma: { type: "STRING" },
+                grammar: { type: "STRING" },
+                dict_meanings_en: { type: "STRING" },
+                dict_meanings_ko: { type: "STRING" },
+                sentence_en: { type: "STRING" }
+              },
+              required: ["lemma", "grammar", "dict_meanings_en", "dict_meanings_ko", "sentence_en"]
+            }
+          }
+        })
+      }, 9000);
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      var data = await res.json();
+      return JSON.parse(data.candidates[0].content.parts[0].text);
+    }
+
+    // 단어 클릭 시: 전체 듣기를 절대 멈추지 않고 무음으로 뜻·해석만 즉시 표시
+    async function onWordClick(wordEl) {
+      document.querySelectorAll(".word.selected").forEach(function (el) { el.classList.remove("selected"); });
+      document.querySelectorAll(".sentence.selected").forEach(function (el) { el.classList.remove("selected"); });
+      wordEl.classList.add("selected");
+
+      var sIdx = parseInt(wordEl.getAttribute("data-sidx"), 10);
+      var sEl = document.querySelector('.sentence[data-sidx="' + sIdx + '"]');
+      if (sEl) sEl.classList.add("selected");
+
+      selectedWord = wordEl.getAttribute("data-word");
+      selectedSentIdx = sIdx;
+      var sText = flatSentences[sIdx] ? flatSentences[sIdx].text : "";
+
+      $("inspectorEmpty").classList.add("hidden");
+      $("inspectorBody").classList.remove("hidden");
+      $("clickedWordEl").textContent = selectedWord;
+      $("lemmaTagEl").classList.add("hidden");
+      $("sentenceHrEl").textContent = sText;
+      $("wordMeaningsEl").textContent = "사전 뜻 불러오는 중...";
+      $("sentenceEnEl").textContent = "문장 번역 중...";
+      openSheet();
+
+      var key = getApiKey();
+      var ck = "AI::" + selectedWord.toLowerCase() + "::" + sText;
+      if (key) {
+        try {
+          var ai = wordCache[ck] || await lookupGemini(selectedWord, sText, key);
+          wordCache[ck] = ai;
+          if (selectedWord !== wordEl.getAttribute("data-word") || selectedSentIdx !== sIdx) return;
+          $("lemmaTagEl").textContent = "원형: " + ai.lemma + " · " + ai.grammar;
+          $("lemmaTagEl").classList.remove("hidden");
+          $("wordMeaningsEl").innerHTML =
+            '<div class="dict-entry"><span class="pos-tag">EN</span><strong>' + escapeHtml(ai.dict_meanings_en) + "</strong></div>" +
+            '<div class="dict-entry"><span class="pos-tag">KO</span>' + escapeHtml(ai.dict_meanings_ko) + "</div>";
+          $("sentenceEnEl").textContent = ai.sentence_en;
+          return;
+        } catch (e) {}
+      }
+
+      try {
+        var res = await Promise.all([lookupWordFree(selectedWord), translateSentFree(sText)]);
+        if (selectedWord !== wordEl.getAttribute("data-word") || selectedSentIdx !== sIdx) return;
+        var d = res[0], html = "";
+        if (d.primary) html += '<div class="dict-entry"><strong>' + escapeHtml(d.primary) + "</strong></div>";
+        d.entries.forEach(function (en) {
+          html += '<div class="dict-entry"><span class="pos-tag">' + escapeHtml(en.pos) + "</span>" + escapeHtml(en.terms.join(", ")) + "</div>";
+        });
+        $("wordMeaningsEl").innerHTML = html || "뜻을 찾지 못했습니다.";
+        $("sentenceEnEl").textContent = res[1] || "번역 실패";
+      } catch (e) {
+        $("wordMeaningsEl").textContent = "사전 조회 실패";
+        $("sentenceEnEl").textContent = "번역 실패";
+      }
+    }
+
+    function openSheet() { $("inspector").classList.add("mobile-open"); document.body.classList.add("sheet-open"); }
+    function closeSheet() { $("inspector").classList.remove("mobile-open"); document.body.classList.remove("sheet-open"); }
+
+    function init() {
+      var saved = safeGet(STORAGE_KEY, memKey);
+      if (saved) $("apiKeyInput").value = saved;
+      updateApiBtn();
+
+      var savedVoice = safeGet(VOICE_PREF_KEY, memVoice);
+      if (savedVoice) $("voiceSelect").value = savedVoice;
+
+      try { if (window.speechSynthesis) window.speechSynthesis.getVoices(); } catch (e) {}
+
+      $("voiceSelect").addEventListener("change", function (e) {
+        stopAllAudio();
+        memVoice = e.target.value;
+        safeSet(VOICE_PREF_KEY, e.target.value);
+      });
+
+      $("apiToggleBtn").addEventListener("click", function () { $("apiPanel").classList.toggle("hidden"); });
+      $("saveKeyBtn").addEventListener("click", function () {
+        var k = $("apiKeyInput").value.trim();
+        if (!k) return alert("API 키를 입력해 주세요.");
+        memKey = k; safeSet(STORAGE_KEY, k);
+        wordCache = {}; sentCache = {}; updateApiBtn();
+        $("apiPanel").classList.add("hidden");
+        $("statusMsg").textContent = "✅ Gemini API 키가 저장되었습니다!";
+      });
+      $("clearKeyBtn").addEventListener("click", function () {
+        memKey = ""; safeRemove(STORAGE_KEY);
+        $("apiKeyInput").value = ""; wordCache = {}; sentCache = {}; updateApiBtn();
+        $("statusMsg").textContent = "API 키가 삭제되었습니다.";
+      });
+
+      $("tabUrlBtn").addEventListener("click", function () {
+        $("tabUrlBtn").classList.add("active"); $("tabTextBtn").classList.remove("active");
+        $("urlPane").classList.remove("hidden"); $("textPane").classList.add("hidden");
+      });
+      $("tabTextBtn").addEventListener("click", function () {
+        $("tabTextBtn").classList.add("active"); $("tabUrlBtn").classList.remove("active");
+        $("textPane").classList.remove("hidden"); $("urlPane").classList.add("hidden");
+      });
+
+      $("urlForm").addEventListener("submit", async function (e) {
+        e.preventDefault();
+        var raw = $("urlInput").value.trim();
+        if (!/^https?:\/\//i.test(raw)) {
+          $("statusMsg").textContent = "⚠️ http:// 또는 https:// 링크를 입력해 주세요.";
+          return;
+        }
+        $("openUrlBtn").disabled = true;
+        try {
+          var r = await extractSmartArticle(raw);
+          renderReader(r.title, r.paragraphs);
+          $("statusMsg").textContent = "✅ 완료! [" + r.methodLabel + " · " + r.paragraphs.length + "개 문단] — 전체 듣기 중에도 자유롭게 단어를 클릭해 보세요.";
+        } catch (err) {
+          $("statusMsg").textContent = "❌ " + err.message;
+        } finally {
+          $("openUrlBtn").disabled = false;
+        }
+      });
+
+      $("clearUrlBtn").addEventListener("click", function () { $("urlInput").value = ""; $("statusMsg").textContent = ""; });
+      $("openTextBtn").addEventListener("click", function () {
+        var raw = $("textInput").value.trim();
+        if (!raw) { $("statusMsg").textContent = "⚠️ 크로아티아어 글을 입력해 주세요."; return; }
+        renderReader("", raw.split(/\n+/).map(function (p) { return p.trim(); }).filter(Boolean));
+        $("statusMsg").textContent = "✅ 리더가 열렸습니다! 전체 듣기 중에도 자유롭게 단어를 클릭해 보세요.";
+      });
+      $("sampleBtn").addEventListener("click", function () {
+        $("textInput").value =
+          "Ti si moja jedina radost u ovom sivom svijetu.\n\n" +
+          "Kad mi dođeš ti i osmijeh vratiš mi,\n" +
+          "sva patnja i bol života mog će proć.\n\n" +
+          "Ti si moje sunce.\n\n" +
+          "Volim te više od svega.";
+        $("openTextBtn").click();
+      });
+      $("clearTextBtn").addEventListener("click", function () { $("textInput").value = ""; $("statusMsg").textContent = ""; });
+
+      $("openEditBtn").addEventListener("click", function () {
+        $("editTextarea").value = (currentTitle ? currentTitle + "\n\n" : "") + currentParagraphs.join("\n\n");
+        $("editCard").classList.remove("hidden");
+      });
+      $("closeEditBtn").addEventListener("click", function () { $("editCard").classList.add("hidden"); });
+      $("applyEditBtn").addEventListener("click", function () {
+        var parts = $("editTextarea").value.trim().split(/\n+/).map(function (p) { return p.trim(); }).filter(Boolean);
+        if (parts.length) renderReader(parts.length > 1 ? parts[0] : "", parts.length > 1 ? parts.slice(1) : parts);
+        $("editCard").classList.add("hidden");
+      });
+
+      $("playAllBtn").addEventListener("click", function () {
+        if (isPlayingAll) { stopAllAudio(); return; }
+        startPlayAll();
+      });
+      $("stopAllBtn").addEventListener("click", stopAllAudio);
+      $("toggleEnBtn").addEventListener("click", function () {
+        fullEnVisible = !fullEnVisible;
+        $("toggleEnBtn").classList.toggle("active", fullEnVisible);
+        $("toggleEnBtn").textContent = fullEnVisible ? "📖 영어 해석 숨기기" : "📖 문단별 영어 해석";
+        currentParagraphs.forEach(function (p, i) {
+          var el = $("en-para-" + i);
+          if (!el) return;
+          if (!fullEnVisible) { el.classList.add("hidden"); return; }
+          el.classList.remove("hidden");
+          if (paraEnCache[i]) { el.textContent = paraEnCache[i]; return; }
+          el.textContent = "번역 중...";
+          translateSentFree(p).then(function (en) { paraEnCache[i] = en; el.textContent = en; })
+            .catch(function () { el.textContent = "번역 실패"; });
+        });
+      });
+
+      $("closeSheetBtn").addEventListener("click", closeSheet);
+      $("speakWordBtn").addEventListener("click", function () {
+        if (selectedWord) speakSingleItem(selectedWord, $("speakWordBtn"), "🔊 단어");
+      });
+      $("speakSentBtn").addEventListener("click", function () {
+        if (selectedSentIdx >= 0 && flatSentences[selectedSentIdx]) {
+          speakSingleItem(flatSentences[selectedSentIdx].text, $("speakSentBtn"), "🔊 문장 듣기");
+        }
+      });
+      $("rateSlider").addEventListener("input", function (e) {
+        $("rateVal").textContent = e.target.value + "x";
+        try { getSharedAudio().playbackRate = parseFloat(e.target.value) || 1.0; } catch (err) {}
+      });
+      $("readerContent").addEventListener("click", function (e) {
+        var w = e.target.closest(".word");
+        if (w) onWordClick(w);
+      });
+
+      var b = $("jsBadge");
+      b.textContent = "🟢 준비 완료";
+      b.className = "pill ok";
+    }
+
+    try {
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", init);
+      } else {
+        init();
+      }
+    } catch (err) {
+      var b = $("jsBadge");
+      if (b) { b.textContent = "🔴 초기화 오류: " + err.message; b.className = "pill"; }
+    }
+  })();
+  </script>
+</body>
+</html>
