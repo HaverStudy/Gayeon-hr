@@ -409,6 +409,7 @@
 
       function fallbackToDevice(reason) {
         if (runId !== playRunId || fallbackStarted || completed) return;
+        debugLog("TTS fallback -> DEVICE", reason);
         fallbackStarted = true;
         audio.onended = null;
         audio.onerror = null;
@@ -580,6 +581,7 @@
     }
 
     function stopAllAudio() {
+      debugLog("TTS stop", { runId: playRunId, wasPlayingAll: isPlayingAll });
       playRunId++;
       isPlayingAll = false;
       try {
@@ -600,6 +602,7 @@
       if (!text) return;
       stopAllAudio();
       var runId = ++playRunId;
+      debugLog("TTS single start", { voice: $("voiceSelect").value, len: text.length, runId: runId });
       await unlockMobileAudio();
       if (runId !== playRunId) return;
 
@@ -683,6 +686,7 @@
       var voiceName = $("voiceSelect").value;
       var apiKey = getApiKey();
       var audio = getSharedAudio();
+      debugLog("TTS playAll start", { voice: voiceName, len: fullText.length, runId: runId });
       $("readerBox").classList.add("speaking-all");
 
       function finishAll(ok, error) {
@@ -696,6 +700,7 @@
       }
 
       function playGoogleFallback(message) {
+        debugLog("TTS playAll fallback -> GOOGLE", message || "");
         if (message) $("statusMsg").textContent = message;
         $("playAllBtn").textContent = "⏸ 정지";
         playGoogleTtsText(fullText, runId, finishAll);
