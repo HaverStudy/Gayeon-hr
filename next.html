@@ -1806,10 +1806,7 @@ async function extractSmartArticle(url) {
       $("clearTextBtn").addEventListener("click", function () { $("textInput").value = ""; $("statusMsg").textContent = ""; });
     }
 
-    function init() {
-      initApiPanel();
-      initInputTabs();
-
+    function initEditor() {
       $("openEditBtn").addEventListener("click", function () {
         $("editTextarea").value = (currentTitle ? currentTitle + "\n\n" : "") + currentParagraphs.join("\n\n");
         $("editCard").classList.remove("hidden");
@@ -1820,6 +1817,12 @@ async function extractSmartArticle(url) {
         if (parts.length) renderReader(parts.length > 1 ? parts[0] : "", parts.length > 1 ? parts.slice(1) : parts);
         $("editCard").classList.add("hidden");
       });
+    }
+
+    function init() {
+      initApiPanel();
+      initInputTabs();
+      initEditor();
 
       $("playAllBtn").addEventListener("click", function () {
         if (isPlayingAll) { stopAllAudio(); return; }
