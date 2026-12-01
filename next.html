@@ -1224,10 +1224,25 @@
         }
       });
 
+      var rawDomParasCount = bestParas.length;
+      var droppedDomSamples = IS_DEBUG ? bestParas.filter(function (p) {
+        return cleanArticleParagraphs(title, [p]).length === 0;
+      }).slice(0, 5).map(function (p) { return p.slice(0, 40); }) : [];
       bestParas = cleanArticleParagraphs(title, bestParas);
-      if (!hasCredibleArticleBody(bestParas)) bestParas = [];
+      var domCredible = hasCredibleArticleBody(bestParas);
+      if (!domCredible) bestParas = [];
       var finalScore = bestParas.reduce(function (sum, p) { return sum + p.length; }, 0) + bestParas.length * 35;
-      return { title: title, paragraphs: bestParas, score: finalScore };
+      return {
+        title: title,
+        paragraphs: bestParas,
+        score: finalScore,
+        _debug: IS_DEBUG ? {
+          rawDomParas: rawDomParasCount,
+          afterCleanDomParas: bestParas.length,
+          domCredible: domCredible,
+          droppedDomSamples: droppedDomSamples
+        } : null
+      };
     }
 
     function parseHtmlToArticle(html) {
@@ -1244,41 +1259,73 @@
       var domLen = domArt.paragraphs.join("").length;
       var domScore = domArt.score || (domLen + domArt.paragraphs.length * 35);
 
+      var htmlDebug = IS_DEBUG ? {
+        htmlLen: (html || "").length,
+        embParas: embedded ? embedded.paragraphs.length : 0,
+        embScore: embScore,
+        domScore: domScore,
+        domDetail: domArt._debug
+      } : null;
+
       if (embedded && embLen >= 100 && (domLen === 0 || embScore >= domScore * 0.6)) {
         return {
           title: embedded.title || domArt.title,
           paragraphs: embedded.paragraphs,
           score: embScore,
-          methodLabel: "원본 데이터 감지"
+          methodLabel: "원본 데이터 감지",
+          _debug: htmlDebug
         };
       }
       return {
         title: domArt.title,
         paragraphs: domArt.paragraphs,
         score: domArt.score || (domLen + domArt.paragraphs.length * 35),
-        methodLabel: "구조 분석 추출"
+        methodLabel: "구조 분석 추출",
+        _debug: htmlDebug
       };
     }
 
     function parseJinaMarkdown(raw) {
+      var rawTotalLen = (raw || "").length;
       var title = "";
       var m = raw.match(/^Title:\s*(.+)$/m);
       if (m) title = m[1].trim();
       var idx = raw.indexOf("Markdown Content:");
       if (idx !== -1) raw = raw.slice(idx + 17);
+      var mdContentLen = raw.length;
+
+      var droppedMdSamples = [];
+      var droppedNoiseSamples = [];
+      var rawLineCount = 0;
+      var afterLineFilterCount = 0;
 
       var seen = {};
       var paras = raw.split(/\n+/).map(function (l) { return l.trim(); }).filter(function (l) {
-        if (!l || l[0] === "-" || l[0] === "*" || l[0] === "|") return false;
+        if (!l) return false;
+        if (IS_DEBUG) rawLineCount++;
+        if (l[0] === "-" || l[0] === "*" || l[0] === "|") {
+          if (IS_DEBUG && droppedMdSamples.length < 5) droppedMdSamples.push("[bullet/table] " + l.slice(0, 35));
+          return false;
+        }
         if (/^! ?\[[^\]]*\]\([^)]*\)$/.test(l)) return false;
-        if (/^\\?#{1,6}\s/.test(l) && l.length < 260) return false;
-        if (/^(related articles|related news|read more|more stories|najčitanije|najnovije|povezane vijesti|pročitajte i|više iz rubrike)\b/i.test(l)) return false;
+        if (/^\\?#{1,6}\s/.test(l) && l.length < 260) {
+          if (IS_DEBUG && droppedMdSamples.length < 5) droppedMdSamples.push("[heading] " + l.slice(0, 35));
+          return false;
+        }
+        if (/^(related articles|related news|read more|more stories|najčitanije|najnovije|povezane vijesti|pročitajte i|više iz rubrike)\b/i.test(l)) {
+          if (IS_DEBUG && droppedMdSamples.length < 5) droppedMdSamples.push("[relatedHdr] " + l.slice(0, 35));
+          return false;
+        }
         var links = l.match(/\[[^\]]+\]\([^)]+\)/g) || [];
         var linkChars = links.reduce(function (sum, item) {
           var mm = item.match(/^\[([^\]]+)\]/);
           return sum + (mm ? mm[1].length : 0);
         }, 0);
-        if (links.length && l.length < 500 && linkChars / l.length > 0.28) return false;
+        if (links.length && l.length < 500 && linkChars / l.length > 0.28) {
+          if (IS_DEBUG && droppedMdSamples.length < 5) droppedMdSamples.push("[linkRatio:" + (linkChars / l.length).toFixed(2) + "] " + l.slice(0, 35));
+          return false;
+        }
+        if (IS_DEBUG) afterLineFilterCount++;
         return true;
       }).map(function (l) {
         return l.replace(/\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)/g, "")
@@ -1290,32 +1337,57 @@
                 .replace(/\s+/g, " ")
                 .trim();
       }).filter(function (l) {
-        if (l.length < 25 || seen[l] || isNonArticleParagraph(l, title)) return false;
+        if (l.length < 25 || seen[l] || isNonArticleParagraph(l, title)) {
+          if (IS_DEBUG && l.length >= 25 && !seen[l] && droppedNoiseSamples.length < 5) {
+            droppedNoiseSamples.push(l.slice(0, 40));
+          }
+          return false;
+        }
         seen[l] = true;
         return true;
       });
 
+      var beforeCleanCount = paras.length;
       paras = cleanArticleParagraphs(title, paras);
-      if (!hasCredibleArticleBody(paras)) paras = [];
+      var afterCleanCount = paras.length;
+      var credible = hasCredibleArticleBody(paras);
+      if (!credible) paras = [];
       var score = paras.reduce(function (s, x) { return s + x.length; }, 0) + paras.length * 35;
-      return { title: title, paragraphs: paras, score: score, methodLabel: "리더 엔진 추출" };
+      return {
+        title: title,
+        paragraphs: paras,
+        score: score,
+        methodLabel: "리더 엔진 추출",
+        _debug: IS_DEBUG ? {
+          rawTotalLen: rawTotalLen,
+          mdContentLen: mdContentLen,
+          rawLines: rawLineCount,
+          afterLineFilter: afterLineFilterCount,
+          beforeClean: beforeCleanCount,
+          afterClean: afterCleanCount,
+          credible: credible,
+          droppedMdSamples: droppedMdSamples,
+          droppedNoiseSamples: droppedNoiseSamples
+        } : null
+      };
     }
 
     async function runSingleExtractor(p) {
+      var t0 = Date.now();
       try {
         var res = await fetchWithTimeout(p.url, {}, p.timeout || 10000);
         if (!res.ok) {
-          return { ok: false, name: p.name, reason: "HTTP " + res.status, blocked: res.status === 403 };
+          return { ok: false, name: p.name, reason: "HTTP " + res.status, blocked: res.status === 403, elapsedMs: Date.now() - t0 };
         }
 
         if (p.kind === "jina") {
           var rawMd = await res.text();
           if (isBlockPage(rawMd)) {
-            return { ok: false, name: p.name, reason: "보안차단", blocked: true };
+            return { ok: false, name: p.name, reason: "보안차단", blocked: true, rawLen: rawMd.length, elapsedMs: Date.now() - t0 };
           }
           var jParsed = parseJinaMarkdown(rawMd);
           if (!jParsed.paragraphs.length) {
-            return { ok: false, name: p.name, reason: "본문없음", blocked: false };
+            return { ok: false, name: p.name, reason: "본문없음", blocked: false, rawLen: rawMd.length, debugInfo: jParsed._debug, elapsedMs: Date.now() - t0 };
           }
           return {
             ok: true,
@@ -1324,7 +1396,10 @@
             paragraphs: jParsed.paragraphs,
             score: jParsed.score,
             methodLabel: jParsed.methodLabel + " (" + p.name + ")",
-            blocked: false
+            blocked: false,
+            rawLen: rawMd.length,
+            debugInfo: jParsed._debug,
+            elapsedMs: Date.now() - t0
           };
         }
 
@@ -1337,15 +1412,15 @@
         }
 
         if (!html || html.length < 400) {
-          return { ok: false, name: p.name, reason: "빈응답", blocked: false };
+          return { ok: false, name: p.name, reason: "빈응답", blocked: false, rawLen: (html || "").length, elapsedMs: Date.now() - t0 };
         }
         if (isBlockPage(html)) {
-          return { ok: false, name: p.name, reason: "보안차단", blocked: true };
+          return { ok: false, name: p.name, reason: "보안차단", blocked: true, rawLen: html.length, elapsedMs: Date.now() - t0 };
         }
 
         var parsed = parseHtmlToArticle(html);
         if (!parsed.paragraphs.length) {
-          return { ok: false, name: p.name, reason: "본문없음", blocked: false };
+          return { ok: false, name: p.name, reason: "본문없음", blocked: false, rawLen: html.length, debugInfo: parsed._debug, elapsedMs: Date.now() - t0 };
         }
 
         return {
@@ -1355,11 +1430,14 @@
           paragraphs: parsed.paragraphs,
           score: parsed.score,
           methodLabel: parsed.methodLabel + " (" + p.name + ")",
-          blocked: false
+          blocked: false,
+          rawLen: html.length,
+          debugInfo: parsed._debug,
+          elapsedMs: Date.now() - t0
         };
       } catch (e) {
         var r = (e && e.name === "AbortError") ? "시간초과" : "연결실패";
-        return { ok: false, name: p.name, reason: r, blocked: false };
+        return { ok: false, name: p.name, reason: r, blocked: false, elapsedMs: Date.now() - t0 };
       }
     }
 
@@ -1377,6 +1455,7 @@
       if (!proxies.length) return Promise.resolve({ winner: null, logs: [] });
 
       return new Promise(function (resolve) {
+        var raceStart = Date.now();
         var settledCount = 0;
         var finished = false;
         var logs = [];
@@ -1384,7 +1463,7 @@
         var bestJina = null;
         var candidateTimer = null;
 
-        function finalize() {
+        function finalize(triggerReason) {
           if (finished) return;
           finished = true;
           if (candidateTimer) clearTimeout(candidateTimer);
@@ -1394,11 +1473,31 @@
           } else {
             winner = bestHtml || bestJina;
           }
+          debugLog("raceExtractors finalize", {
+            trigger: triggerReason || "unknown",
+            elapsedMs: Date.now() - raceStart,
+            winner: winner ? winner.name : null,
+            score: winner ? winner.score : 0,
+            paragraphs: winner ? winner.paragraphs.length : 0,
+            bestHtml: bestHtml ? { name: bestHtml.name, score: bestHtml.score, paras: bestHtml.paragraphs.length } : null,
+            bestJina: bestJina ? { name: bestJina.name, score: bestJina.score, paras: bestJina.paragraphs.length } : null
+          });
           resolve({ winner: winner, logs: logs });
         }
 
         proxies.forEach(function (p) {
           runSingleExtractor(p).then(function (res) {
+            debugLog("raceExtractors path", {
+              name: res.name,
+              ok: res.ok,
+              late: finished,
+              reason: res.reason || "OK",
+              elapsedMs: res.elapsedMs,
+              rawLen: res.rawLen || 0,
+              score: res.score || 0,
+              paragraphs: res.paragraphs ? res.paragraphs.length : 0,
+              debugInfo: res.debugInfo || null
+            });
             if (finished) return;
             settledCount++;
             logs.push(res);
@@ -1415,16 +1514,23 @@
                 : (bestHtml || bestJina);
               // 일정 기준 충족 후보가 나오면 대기 타이머 시작
               if (currentBest && currentBest.score >= EXTRACT_MIN_SCORE && currentBest.paragraphs.length >= EXTRACT_MIN_PARAGRAPHS && !candidateTimer) {
-                candidateTimer = setTimeout(finalize, EXTRACT_GRACE_DELAY_MS);
+                candidateTimer = setTimeout(function () { finalize("timer"); }, EXTRACT_GRACE_DELAY_MS);
               }
             }
 
-            if (settledCount >= proxies.length) finalize();
+            if (settledCount >= proxies.length) finalize("all_settled");
           }).catch(function (e) {
+            debugLog("raceExtractors path", {
+              name: p.name,
+              ok: false,
+              late: finished,
+              reason: "연결실패",
+              error: e && e.message
+            });
             if (finished) return;
             settledCount++;
             logs.push({ ok: false, name: p.name, reason: "연결실패", error: e && e.message });
-            if (settledCount >= proxies.length) finalize();
+            if (settledCount >= proxies.length) finalize("all_settled");
           });
         });
       });
@@ -1518,19 +1624,29 @@ async function extractSmartArticle(url) {
       }
 
       var title = winner.title;
+      var winnerRawCount = (winner.paragraphs || []).length;
       var paragraphs = cleanArticleParagraphs(title, winner.paragraphs);
+      var afterFirstCleanCount = paragraphs.length;
       var methodLabel = winner.methodLabel;
       if (!hasCredibleArticleBody(paragraphs)) {
         throw new Error("페이지에서 실제 기사 본문을 확인하지 못했습니다. 쿠키 동의창이나 관련 기사 목록만 전달됐을 수 있습니다. 기사 본문을 복사해 [글 직접 입력] 탭을 이용해 주세요.");
       }
       var apiKey = getApiKey();
+      var afterGeminiCount = afterFirstCleanCount;
+      var geminiDroppedSamples = [];
       if (apiKey && paragraphs.length >= 2) {
         try {
           $("statusMsg").textContent = "✨ Gemini AI가 본문 외 배너·팝업·관련 기사 문단을 정밀 정제 중...";
           var beforeClean = paragraphs;
           var cleaned = await cleanParagraphsWithGemini(title, paragraphs, apiKey);
           if (cleaned !== beforeClean) {
+            if (IS_DEBUG) {
+              geminiDroppedSamples = beforeClean.filter(function (p) {
+                return cleaned.indexOf(p) === -1;
+              }).map(function (p) { return p.slice(0, 40); });
+            }
             paragraphs = cleanArticleParagraphs(title, cleaned);
+            afterGeminiCount = paragraphs.length;
             if (hasCredibleArticleBody(paragraphs)) methodLabel += " + AI 정제";
           }
         } catch (e) {
@@ -1546,6 +1662,10 @@ async function extractSmartArticle(url) {
       debugLog("extractSmartArticle", {
         route: methodLabel,
         elapsedMs: Date.now() - startedAt,
+        winnerRawParas: winnerRawCount,
+        afterFirstClean: afterFirstCleanCount,
+        afterGemini: afterGeminiCount,
+        geminiDroppedSamples: geminiDroppedSamples,
         paragraphs: paragraphs.length,
         chars: charCount
       });
