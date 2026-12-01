@@ -243,12 +243,20 @@
     var paraEnCache = {};
     var audioCache = {};
 
-    var selectedWord = "";
+   var selectedWord = "";
     var selectedSentIdx = -1;
     var isPlayingAll = false;
     var playRunId = 0;
 
     var SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+    var IS_DEBUG = /[?&]debug=1(?:&|$)/.test(window.location.search);
+    function debugLog() {
+      if (!IS_DEBUG) return;
+      var args = Array.prototype.slice.call(arguments);
+      args.unshift("[HR-Reader]");
+      console.log.apply(console, args);
+    }
 
     function $(id) { return document.getElementById(id); }
     function getSharedAudio() { return $("sharedAudio"); }
