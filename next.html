@@ -247,6 +247,7 @@
     var GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&dt=bd&q=";
     var GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&q=";
     var MYMEMORY_ENDPOINT_BASE = "https://api.mymemory.translated.net/get?langpair=hr|en&q=";
+    var WIKTIONARY_DEF_ENDPOINT_BASE = "https://en.wiktionary.org/api/rest_v1/page/definition/";
 
     var WORKER_HTML_TIMEOUT_MS = 10000;
     var JINA_FALLBACK_TIMEOUT_MS = 20000;
@@ -273,6 +274,7 @@
     var isPlayingAll = false;
     var playRunId = 0;
     var ttsActionStartMs = 0;
+    var skipGtxWorker = false;
 
     var SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
@@ -333,7 +335,7 @@
       panel.className = "debug-panel";
       panel.innerHTML =
         '<div class="row" style="justify-content:space-between;">' +
-        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4.2-iOS-Dict)</strong>' +
+        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4.3-iOS-Wiktionary)</strong>' +
         '  <div class="row">' +
         '    <button type="button" id="copyDebugBtn" class="btn-primary btn-sm">📋 로그 복사</button>' +
         '    <button type="button" id="clearDebugBtn" class="btn-secondary btn-sm">지우기</button>' +
@@ -448,6 +450,12 @@
     function decodeHtmlEntities(str) {
       var doc = new DOMParser().parseFromString(str, "text/html");
       return doc.documentElement.textContent || str;
+    }
+
+    function stripHtmlToText(html) {
+      var div = document.createElement("div");
+      div.innerHTML = String(html || "");
+      return (div.textContent || "").replace(/\s+/g, " ").trim();
     }
 
     // =========================================================
@@ -1915,10 +1923,10 @@
       closeSheet();
     }
 
-    // Google Translate 1순위 직접 -> 2순위 Worker 프록시 우회 (iOS Safari 차단 대응)
+    // Google Translate 1순위 직접 -> 2순위 Worker 프록시 (429 확인 시 세션 내 생략)
     async function fetchGoogleTranslateJson(targetUrl, label) {
       try {
-        var res = await fetchWithTimeout(targetUrl, {}, 4000);
+        var res = await fetchWithTimeout(targetUrl, {}, 3500);
         if (!res.ok) throw new Error("HTTP " + res.status);
         var data = await res.json();
         if (!Array.isArray(data)) throw new Error("invalid json");
@@ -1928,8 +1936,14 @@
         debugLog("dict_direct_fail", { label: label, err: directErr && directErr.message });
       }
 
+      if (skipGtxWorker) throw new Error("Worker skipped (429 cached)");
+
       var proxied = WORKER_PROXY_BASE + "/?url=" + encodeURIComponent(targetUrl);
-      var wRes = await fetchWithTimeout(proxied, {}, 6500);
+      var wRes = await fetchWithTimeout(proxied, {}, 5000);
+      if (wRes.status === 429) {
+        skipGtxWorker = true;
+        throw new Error("Worker HTTP 429");
+      }
       if (!wRes.ok) throw new Error("Worker HTTP " + wRes.status);
       var wData = await wRes.json();
       if (!Array.isArray(wData)) throw new Error("worker invalid json");
@@ -1937,15 +1951,79 @@
       return wData;
     }
 
-    // 3순위 MyMemory 무료 번역 폴백
+    // MyMemory 무료 번역 폴백 (기본 뜻 + 후보 번역 목록 반환)
     async function fetchMyMemoryFallback(text, label) {
       var res = await fetchWithTimeout(MYMEMORY_ENDPOINT_BASE + encodeURIComponent(text), {}, 6000);
       if (!res.ok) throw new Error("MyMemory HTTP " + res.status);
       var data = await res.json();
       var translated = data && data.responseData && data.responseData.translatedText;
       if (!translated) throw new Error("MyMemory empty");
+      var primary = String(translated).trim();
+      var alts = [];
+      if (Array.isArray(data.matches)) {
+        var seen = {};
+        seen[primary.toLowerCase()] = true;
+        data.matches.forEach(function (m) {
+          var t = m && m.translation ? String(m.translation).trim() : "";
+          if (t && t.length <= 45 && !seen[t.toLowerCase()] && alts.length < 4) {
+            seen[t.toLowerCase()] = true;
+            alts.push(t);
+          }
+        });
+      }
       debugLog("dict_route", { label: label, via: "mymemory" });
-      return String(translated).trim();
+      return { primary: primary, alts: alts };
+    }
+
+    // Wiktionary 세르보크로아티아어(sh) 품사·문법형·원형 사전 조회
+    async function fetchWiktionaryRaw(term) {
+      var url = WIKTIONARY_DEF_ENDPOINT_BASE + encodeURIComponent(term.toLowerCase());
+      var res = await fetchWithTimeout(url, {}, 5000);
+      if (!res.ok) return null;
+      var data = await res.json();
+      var list = data.sh || data.hr || data.bs || data.sr;
+      if (!Array.isArray(list) || !list.length) return null;
+
+      var entries = [];
+      var lemmaHint = "";
+      list.forEach(function (section) {
+        var pos = (section.partOfSpeech || "entry").toLowerCase();
+        var defs = [];
+        (section.definitions || []).forEach(function (d) {
+          var txt = stripHtmlToText(d && d.definition);
+          if (!txt || defs.length >= 3) return;
+          defs.push(txt);
+          if (!lemmaHint) {
+            var lm = txt.match(/\bof\s+([A-Za-zÀ-ÖØ-öø-ÿČčĆćĐđŠšŽž-]+)\b/i);
+            if (lm && lm[1] && lm[1].toLowerCase() !== term.toLowerCase()) {
+              lemmaHint = lm[1];
+            }
+          }
+        });
+        if (defs.length) entries.push({ pos: pos, terms: defs });
+      });
+      return { entries: entries, lemmaHint: lemmaHint };
+    }
+
+    async function fetchWiktionaryEntries(word) {
+      try {
+        var first = await fetchWiktionaryRaw(word);
+        if (!first || !first.entries.length) return [];
+        var out = first.entries.slice(0, 3);
+        // 굴절형("instrumental singular of majka")이면 원형 뜻도 1회 추가 조회
+        if (first.lemmaHint) {
+          var base = await fetchWiktionaryRaw(first.lemmaHint).catch(function () { return null; });
+          if (base && base.entries.length) {
+            base.entries.slice(0, 2).forEach(function (e) {
+              out.push({ pos: first.lemmaHint + " · " + e.pos, terms: e.terms });
+            });
+          }
+        }
+        debugLog("dict_route", { label: "wiktionary", word: word, entries: out.length });
+        return out;
+      } catch (e) {
+        return [];
+      }
     }
 
     async function lookupWordFree(word) {
@@ -1970,8 +2048,22 @@
         return wordCache[k];
       } catch (e) {
         debugLog("word_worker_fail", { word: word, err: e && e.message });
-        var fb = await fetchMyMemoryFallback(word, "word");
-        wordCache[k] = { primary: fb, entries: [] };
+        var results = await Promise.all([
+          fetchMyMemoryFallback(word, "word").catch(function () { return null; }),
+          fetchWiktionaryEntries(word)
+        ]);
+        var mm = results[0];
+        var wikiEntries = results[1] || [];
+        if (!mm && !wikiEntries.length) throw new Error("사전 조회 실패");
+
+        var entriesOut = wikiEntries;
+        if (!entriesOut.length && mm && mm.alts.length) {
+          entriesOut = [{ pos: "alt", terms: mm.alts }];
+        }
+        wordCache[k] = {
+          primary: (mm && mm.primary) || (wikiEntries[0] && wikiEntries[0].terms[0]) || "",
+          entries: entriesOut
+        };
         return wordCache[k];
       }
     }
@@ -1992,8 +2084,8 @@
       } catch (e) {
         debugLog("sent_worker_fail", { err: e && e.message });
         var fb = await fetchMyMemoryFallback(sent, "sent");
-        sentCache[sent] = fb;
-        return fb;
+        sentCache[sent] = fb.primary;
+        return fb.primary;
       }
     }
 
@@ -2067,7 +2159,6 @@
         } catch (e) {}
       }
 
-      // 단어 사전과 문장 번역을 독립 실행 (한쪽 실패가 다른 쪽을 막지 않음)
       lookupWordFree(clickedWord).then(function (d) {
         if (selectedWord !== clickedWord || selectedSentIdx !== sIdx) return;
         var html = "";
