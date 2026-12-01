@@ -1307,7 +1307,7 @@
       var paras = raw.split(/\n+/).map(function (l) { return l.trim(); }).filter(function (l) {
         if (!l) return false;
         if (IS_DEBUG) rawLineCount++;
-        if (l[0] === "-" || l[0] === "*" || l[0] === "|") {
+        if (l[0] === "-" || (l[0] === "*" && !/^\*\*\S/.test(l)) || l[0] === "|") {
           if (IS_DEBUG && droppedMdSamples.length < 5) droppedMdSamples.push("[bullet/table] " + l.slice(0, 35));
           return false;
         }
