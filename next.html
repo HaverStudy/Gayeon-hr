@@ -241,6 +241,9 @@
     var GEMINI_TTS_MAX_FULL_TEXT_LEN = 3800;
     var GEMINI_TTS_TIMEOUT_MS = 25000;
     var DEFAULT_FETCH_TIMEOUT_MS = 10000;
+    var EXTRACT_MIN_SCORE = 500;
+    var EXTRACT_MIN_PARAGRAPHS = 3;
+    var EXTRACT_GRACE_DELAY_MS = 2200;
     var memKey = "";
     var memVoice = "GOOGLE";
 
@@ -1418,8 +1421,8 @@
                 : (bestHtml || bestJina);
               // Only a reasonably complete candidate starts the grace timer.
               // During this window, other completed routes can still beat it.
-              if (currentBest && currentBest.score >= 500 && currentBest.paragraphs.length >= 3 && !candidateTimer) {
-                candidateTimer = setTimeout(finalize, 2200);
+              if (currentBest && currentBest.score >= EXTRACT_MIN_SCORE && currentBest.paragraphs.length >= EXTRACT_MIN_PARAGRAPHS && !candidateTimer) {
+                candidateTimer = setTimeout(finalize, EXTRACT_GRACE_DELAY_MS);
               }
             }
 
@@ -1495,7 +1498,7 @@ async function extractSmartArticle(url) {
       var winner = raced.winner;
       var allLogs = raced.logs.slice();
 
-      var isWeak = !winner || winner.score < 500 || winner.paragraphs.length < 3;
+      var isWeak = !winner || winner.score < EXTRACT_MIN_SCORE || winner.paragraphs.length < EXTRACT_MIN_PARAGRAPHS;
       var retryNames = allLogs.filter(function (x) {
         return !x.ok && (x.reason === "시간초과" || x.reason === "연결실패" || /^HTTP 5\d\d$/.test(x.reason || ""));
       }).map(function (x) { return x.name; });
