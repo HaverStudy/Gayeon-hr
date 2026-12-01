@@ -237,6 +237,10 @@
     var GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&q=";
     var PROXY_HTML_TIMEOUT_MS = 9500;
     var PROXY_JINA_TIMEOUT_MS = 12000;
+    var GOOGLE_TTS_MAX_CHUNK_LEN = 170;
+    var GEMINI_TTS_MAX_FULL_TEXT_LEN = 3800;
+    var GEMINI_TTS_TIMEOUT_MS = 25000;
+    var DEFAULT_FETCH_TIMEOUT_MS = 10000;
     var memKey = "";
     var memVoice = "GOOGLE";
 
@@ -288,7 +292,7 @@
 
     async function fetchWithTimeout(url, opts, ms) {
       var ctrl = new AbortController();
-      var timer = setTimeout(function () { ctrl.abort(); }, ms || 10000);
+      var timer = setTimeout(function () { ctrl.abort(); }, ms || DEFAULT_FETCH_TIMEOUT_MS);
       try {
         var o = Object.assign({}, opts || {}, { signal: ctrl.signal });
         return await fetch(url, o);
@@ -371,7 +375,7 @@
     }
 
     function splitForGoogleTts(text) {
-      var maxLen = 170;
+      var maxLen = GOOGLE_TTS_MAX_CHUNK_LEN;
       var clean = text.replace(/\s+/g, " ").trim();
       if (!clean) return [];
       if (clean.length <= maxLen) return [clean];
@@ -516,7 +520,7 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: bodyStr
-        }, 25000);
+        }, GEMINI_TTS_TIMEOUT_MS);
 
         if (!res.ok) {
           var errObj = await res.json().catch(function () { return {}; });
@@ -734,7 +738,7 @@
 
       // Gemini TTS 요청은 한 번에 약 3,800자까지만 보냅니다.
       // 그보다 긴 기사는 앞부분만 읽지 않고, 전체 문장을 공통 음성으로 전환합니다.
-      if (fullText.length > 3800) {
+      if (fullText.length > GEMINI_TTS_MAX_FULL_TEXT_LEN) {
         playGoogleFallback("ℹ️ 기사가 길어 AI 성우의 일부 누락을 방지하기 위해 전체 공통 음성으로 낭독합니다.");
         return;
       }
