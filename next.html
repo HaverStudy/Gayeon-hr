@@ -230,6 +230,11 @@
   (function () {
     var STORAGE_KEY = "hr_reader_gemini_key";
     var VOICE_PREF_KEY = "hr_reader_voice_pref_v2";
+    var GEMINI_TTS_ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent";
+    var GEMINI_FLASH_ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+    var GOOGLE_TTS_ENDPOINT_BASE = "https://translate.google.com/translate_tts?ie=UTF-8&tl=hr&client=tw-ob&q=";
+    var GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&dt=bd&q=";
+    var GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&q=";
     var memKey = "";
     var memVoice = "GOOGLE";
 
@@ -444,7 +449,7 @@
         }
 
         var part = chunks[idx];
-        var ttsUrl = "https://translate.google.com/translate_tts?ie=UTF-8&tl=hr&client=tw-ob&q=" + encodeURIComponent(part);
+        var ttsUrl = GOOGLE_TTS_ENDPOINT_BASE + encodeURIComponent(part);
         var eventHandled = false;
 
         audio.onended = function () {
@@ -490,7 +495,7 @@
         "Read the following Croatian/Bosnian text aloud naturally in standard Ijekavian pronunciation, " +
         "keeping one consistent voice from start to finish without adding or translating any words:\n\n" + text;
 
-      var endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=" + encodeURIComponent(apiKey);
+      var endpoint = GEMINI_TTS_ENDPOINT_BASE + "?key=" + encodeURIComponent(apiKey);
       var bodyStr = JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
@@ -1439,7 +1444,7 @@
         "KEEP only complete editorial paragraphs that clearly belong to this article. A related-story headline is NOT an article paragraph, even if it mentions the same topic.\n\n" +
         numbered;
 
-      var endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(apiKey);
+      var endpoint = GEMINI_FLASH_ENDPOINT_BASE + "?key=" + encodeURIComponent(apiKey);
       var res = await fetchWithTimeout(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1602,7 +1607,7 @@ async function extractSmartArticle(url) {
         return wordCache[k];
       }
       debugLog("wordCache MISS", k);
-      var res = await fetchWithTimeout("https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&dt=bd&q=" + encodeURIComponent(word), {}, 6000);
+      var res = await fetchWithTimeout(GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE + encodeURIComponent(word), {}, 6000);
       var data = await res.json();
       var primary = data[0] ? data[0].map(function (x) { return x[0]; }).join("") : "";
       var entries = [];
@@ -1622,7 +1627,7 @@ async function extractSmartArticle(url) {
         return sentCache[sent];
       }
       debugLog("sentCache MISS", sent.slice(0, 30));
-      var res = await fetchWithTimeout("https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&q=" + encodeURIComponent(sent), {}, 6000);
+      var res = await fetchWithTimeout(GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE + encodeURIComponent(sent), {}, 6000);
       var data = await res.json();
       var en = data[0] ? data[0].map(function (x) { return x[0]; }).join("") : "";
       sentCache[sent] = en;
@@ -1631,7 +1636,7 @@ async function extractSmartArticle(url) {
 
     async function lookupGemini(word, sentence, apiKey) {
       var prompt = '크로아티아어/보스니아어 문장 속 단어 "' + word + '"를 분석하고 문장 전체를 자연스러운 영어로 번역해 주세요.\n문장: "' + sentence + '"';
-      var endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(apiKey);
+      var endpoint = GEMINI_FLASH_ENDPOINT_BASE + "?key=" + encodeURIComponent(apiKey);
       var res = await fetchWithTimeout(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
