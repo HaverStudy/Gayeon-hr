@@ -1472,7 +1472,8 @@
       return cleaned.length >= minimumKeep ? cleaned : paragraphs;
     }
 
-    async function extractSmartArticle(url) {
+async function extractSmartArticle(url) {
+      var startedAt = Date.now();
       $("statusMsg").textContent = "📰 6개 추출 경로에서 기사 본문을 동시에 탐색 중...";
       var raced = await raceExtractors(url);
       var winner = raced.winner;
@@ -1526,9 +1527,16 @@
       }
 
       paragraphs = cleanArticleParagraphs(title, paragraphs);
-      if (!hasCredibleArticleBody(paragraphs)) {
+     if (!hasCredibleArticleBody(paragraphs)) {
         throw new Error("추출 결과에서 기사 본문을 찾지 못했습니다. 링크가 쿠키/로그인 화면 또는 추천 기사만 제공하는지 확인해 주세요.");
       }
+      var charCount = paragraphs.reduce(function (sum, p) { return sum + p.length; }, 0);
+      debugLog("extractSmartArticle", {
+        route: methodLabel,
+        elapsedMs: Date.now() - startedAt,
+        paragraphs: paragraphs.length,
+        chars: charCount
+      });
       return { title: title, paragraphs: paragraphs, methodLabel: methodLabel };
     }
 
