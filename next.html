@@ -316,9 +316,7 @@
     // =========================================================
     // 3중 음성 엔진: ① 무제한 공통 표준 음성 ② AI 성우 ③ 기기 기본
     // =========================================================
-    // iOS Safari: unlock the SAME media element, but finish the silent clip
-    // before assigning the real TTS source. This prevents the silent clip's
-    // ended event from instantly completing the article playback.
+    // iOS 사파리 오디오 잠금 해제용 무음 재생
     function unlockMobileAudio() {
       var audio = getSharedAudio();
       try {
@@ -335,8 +333,6 @@
             try { audio.currentTime = 0; } catch (e) {}
             return true;
           }).catch(function () {
-            // Some browsers reject the silent clip; actual playback will still
-            // be attempted and will report its own failure if it is blocked.
             return false;
           });
         }
@@ -739,8 +735,7 @@
         return;
       }
 
-      // Gemini TTS 요청은 한 번에 약 3,800자까지만 보냅니다.
-      // 그보다 긴 기사는 앞부분만 읽지 않고, 전체 문장을 공통 음성으로 전환합니다.
+      // 3,800자 초과 기사는 앞부분 누락 방지를 위해 공통 음성으로 전환
       if (fullText.length > GEMINI_TTS_MAX_FULL_TEXT_LEN) {
         playGoogleFallback("ℹ️ 기사가 길어 AI 성우의 일부 누락을 방지하기 위해 전체 공통 음성으로 낭독합니다.");
         return;
