@@ -235,6 +235,8 @@
     var GOOGLE_TTS_ENDPOINT_BASE = "https://translate.google.com/translate_tts?ie=UTF-8&tl=hr&client=tw-ob&q=";
     var GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&dt=bd&q=";
     var GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&q=";
+    var PROXY_HTML_TIMEOUT_MS = 9500;
+    var PROXY_JINA_TIMEOUT_MS = 12000;
     var memKey = "";
     var memVoice = "GOOGLE";
 
@@ -1363,12 +1365,12 @@
     // 6개 경로를 동시에 실행하고 본문이 검증된 가장 좋은 결과를 즉시 채택
     function raceExtractors(url, onlyNames) {
       var allProxies = [
-        { name: "AllOrigins", kind: "html-raw", url: "https://api.allorigins.win/raw?url=" + encodeURIComponent(url), timeout: 9500 },
-        { name: "AllOriginsJSON", kind: "html-json", url: "https://api.allorigins.win/get?url=" + encodeURIComponent(url), timeout: 9500 },
-        { name: "CodeTabs", kind: "html-raw", url: "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(url), timeout: 9500 },
-        { name: "CorsLol", kind: "html-raw", url: "https://api.cors.lol/?url=" + encodeURIComponent(url), timeout: 9500 },
-        { name: "CorsProxy", kind: "html-raw", url: "https://corsproxy.io/?url=" + encodeURIComponent(url), timeout: 9500 },
-        { name: "Jina", kind: "jina", url: "https://r.jina.ai/" + url, timeout: 12000 }
+        { name: "AllOrigins", kind: "html-raw", url: "https://api.allorigins.win/raw?url=" + encodeURIComponent(url), timeout: PROXY_HTML_TIMEOUT_MS },
+        { name: "AllOriginsJSON", kind: "html-json", url: "https://api.allorigins.win/get?url=" + encodeURIComponent(url), timeout: PROXY_HTML_TIMEOUT_MS },
+        { name: "CodeTabs", kind: "html-raw", url: "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(url), timeout: PROXY_HTML_TIMEOUT_MS },
+        { name: "CorsLol", kind: "html-raw", url: "https://api.cors.lol/?url=" + encodeURIComponent(url), timeout: PROXY_HTML_TIMEOUT_MS },
+        { name: "CorsProxy", kind: "html-raw", url: "https://corsproxy.io/?url=" + encodeURIComponent(url), timeout: PROXY_HTML_TIMEOUT_MS },
+        { name: "Jina", kind: "jina", url: "https://r.jina.ai/" + url, timeout: PROXY_JINA_TIMEOUT_MS }
       ];
       var proxies = onlyNames ? allProxies.filter(function (p) { return onlyNames.indexOf(p.name) !== -1; }) : allProxies;
       if (!proxies.length) return Promise.resolve({ winner: null, logs: [] });
