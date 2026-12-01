@@ -228,6 +228,7 @@
   <!-- 2단계 메인 앱 스크립트 -->
   <script>
   (function () {
+    // ===== 상수·상태 =====
     var STORAGE_KEY = "hr_reader_gemini_key";
     var VOICE_PREF_KEY = "hr_reader_voice_pref_v2";
     var GEMINI_TTS_ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent";
@@ -275,6 +276,7 @@
     function $(id) { return document.getElementById(id); }
     function getSharedAudio() { return $("sharedAudio"); }
 
+    // ===== 저장소·유틸 =====
     function safeGet(k, fallback) {
       try { return localStorage.getItem(k) || fallback; } catch (e) { return fallback; }
     }
@@ -316,6 +318,7 @@
     // =========================================================
     // 3중 음성 엔진: ① 무제한 공통 표준 음성 ② AI 성우 ③ 기기 기본
     // =========================================================
+    // ===== 오디오 엔진 =====
     // iOS 사파리 오디오 잠금 해제용 무음 재생
     function unlockMobileAudio() {
       var audio = getSharedAudio();
@@ -782,6 +785,7 @@
     // =========================================================
     // 6-경로 병렬 레이스 + 본문 검증 스마트 뉴스 추출 엔진
     // =========================================================
+    // ===== 기사 추출 =====
     function splitSentences(p) {
       var safe = p
         .replace(/(\d+)\.(?=\s*[a-zčćđšž\d])/g, "$1§DOT§")
@@ -1547,6 +1551,7 @@ async function extractSmartArticle(url) {
       return { title: title, paragraphs: paragraphs, methodLabel: methodLabel };
     }
 
+    // ===== 뷰어·사전 =====
     function tokenizeSentence(sentence, sIdx) {
       var rx = /([A-Za-zÀ-ÖØ-öø-ÿČčĆćĐđŠšŽž]+(?:['’-][A-Za-zÀ-ÖØ-öø-ÿČčĆćĐđŠšŽž]+)*)/g;
       var html = "", last = 0, m;
@@ -1720,6 +1725,7 @@ async function extractSmartArticle(url) {
     function openSheet() { $("inspector").classList.add("mobile-open"); document.body.classList.add("sheet-open"); }
     function closeSheet() { $("inspector").classList.remove("mobile-open"); document.body.classList.remove("sheet-open"); }
 
+    // ===== 초기화·이벤트 =====
     function init() {
       var saved = safeGet(STORAGE_KEY, memKey);
       if (saved) $("apiKeyInput").value = saved;
