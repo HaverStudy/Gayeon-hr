@@ -246,6 +246,7 @@
     var GOOGLE_TTS_ENDPOINT_BASE = WORKER_PROXY_BASE + "/tts?tl=hr&q=";
     var GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&dt=bd&q=";
     var GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&q=";
+    var MYMEMORY_ENDPOINT_BASE = "https://api.mymemory.translated.net/get?langpair=hr|en&q=";
 
     var WORKER_HTML_TIMEOUT_MS = 10000;
     var JINA_FALLBACK_TIMEOUT_MS = 20000;
@@ -332,7 +333,7 @@
       panel.className = "debug-panel";
       panel.innerHTML =
         '<div class="row" style="justify-content:space-between;">' +
-        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4.1-iOS-TTS)</strong>' +
+        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4.2-iOS-Dict)</strong>' +
         '  <div class="row">' +
         '    <button type="button" id="copyDebugBtn" class="btn-primary btn-sm">📋 로그 복사</button>' +
         '    <button type="button" id="clearDebugBtn" class="btn-secondary btn-sm">지우기</button>' +
@@ -453,7 +454,6 @@
     // 3중 음성 엔진: ① 무제한 공통 표준 음성(Worker /tts) ② AI 성우 ③ 기기 기본
     // =========================================================
     // ===== 오디오 엔진 =====
-    // 비동기 Gemini AI 성우 전용 잠금 해제 (300ms 타임아웃 가드로 iOS 무한 대기 방지)
     function unlockMobileAudio() {
       var audio = getSharedAudio();
       return new Promise(function (resolve) {
@@ -701,7 +701,6 @@
       }
     }
 
-    // 기기 기본 음성: 장문은 문장 단위로 분할 이어 읽기 (iOS 15초 끊김 방지)
     function speakDeviceSingle(text, onDone, runId) {
       var cleanText = String(text || "").trim();
       var myRunId = runId !== undefined ? runId : playRunId;
@@ -804,7 +803,6 @@
         if (!ok) $("statusMsg").textContent = "⚠️ 음성 재생 실패: " + (error || "알 수 없는 오류");
       };
 
-      // GOOGLE / DEVICE는 클릭 제스처 안에서 즉시 동기 실행
       if (voiceName === "GOOGLE") {
         playGoogleTtsText(text, runId, done);
         return;
@@ -898,7 +896,6 @@
         playGoogleTtsText(fullText, runId, finishAll);
       }
 
-      // GOOGLE / DEVICE는 클릭 제스처 안에서 즉시 동기 실행
       if (voiceName === "GOOGLE") {
         $("playAllBtn").textContent = "⏸ 정지";
         $("statusMsg").textContent = "🔊 공통 표준 음성 낭독 중 — 재생 중에도 단어를 눌러 뜻을 확인할 수 있습니다.";
@@ -973,7 +970,6 @@
     // =========================================================
     // ===== 기사 추출 =====
 
-    // --- [Layer 2] 언론사별 선언형 프로파일 ---
     var SITE_PROFILES = [
       {
         name: "24sata.hr",
@@ -1083,7 +1079,6 @@
       return DEFAULT_SITE_PROFILE;
     }
 
-    // --- 공통 텍스트 판별 유틸 ---
     function normalizeForCompare(str) {
       return String(str || "")
         .toLowerCase()
@@ -1174,7 +1169,6 @@
       return credible.some(function (p) { return p.length >= 100; });
     }
 
-    // --- [Layer 3] 통합 블록 분류기 + 연속 본문 밀도 클러스터링 ---
     function classifyTextBlock(plainText, meta, title) {
       var t = String(plainText || "").replace(/\s+/g, " ").trim();
       if (!t) return null;
@@ -1370,7 +1364,6 @@
       };
     }
 
-    // --- DOM 토크나이저 & HTML 파서 ---
     function getTextLinkRatio(el, textLength) {
       var linkedLength = 0;
       el.querySelectorAll("a").forEach(function (a) {
@@ -1589,7 +1582,6 @@
       };
     }
 
-    // --- 마크다운 토크나이저 (Jina 2순위 폴백 전용) ---
     function tokenizeMarkdownBlocks(raw, title) {
       var lines = String(raw || "").split(/\n+/);
       var blocks = [];
@@ -1677,7 +1669,6 @@
       };
     }
 
-    // --- [Layer 1] RawFetcher: Worker 1순위 + Jina 2순위 폴백 ---
     async function fetchViaWorker(url, profile) {
       var t0 = Date.now();
       var endpoint = WORKER_PROXY_BASE + "/?url=" + encodeURIComponent(url);
@@ -1764,7 +1755,6 @@
       }
     }
 
-    // --- [Layer 4] AiQualityGate (API 키 존재 시 사후 검수) ---
     async function reviewWithAiQualityGate(title, paragraphs, apiKey) {
       if (!apiKey || paragraphs.length < 2) {
         debugLog("AiQualityGate", { skipped: true, reason: apiKey ? "too_short" : "no_api_key" });
@@ -1824,7 +1814,6 @@
       return { paragraphs: paragraphs, reviewed: false };
     }
 
-    // --- 파이프라인 오케스트레이터 ---
     async function extractSmartArticle(url) {
       var startedAt = Date.now();
       var profile = getSiteProfile(url);
@@ -1926,6 +1915,39 @@
       closeSheet();
     }
 
+    // Google Translate 1순위 직접 -> 2순위 Worker 프록시 우회 (iOS Safari 차단 대응)
+    async function fetchGoogleTranslateJson(targetUrl, label) {
+      try {
+        var res = await fetchWithTimeout(targetUrl, {}, 4000);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        var data = await res.json();
+        if (!Array.isArray(data)) throw new Error("invalid json");
+        debugLog("dict_route", { label: label, via: "direct" });
+        return data;
+      } catch (directErr) {
+        debugLog("dict_direct_fail", { label: label, err: directErr && directErr.message });
+      }
+
+      var proxied = WORKER_PROXY_BASE + "/?url=" + encodeURIComponent(targetUrl);
+      var wRes = await fetchWithTimeout(proxied, {}, 6500);
+      if (!wRes.ok) throw new Error("Worker HTTP " + wRes.status);
+      var wData = await wRes.json();
+      if (!Array.isArray(wData)) throw new Error("worker invalid json");
+      debugLog("dict_route", { label: label, via: "worker" });
+      return wData;
+    }
+
+    // 3순위 MyMemory 무료 번역 폴백
+    async function fetchMyMemoryFallback(text, label) {
+      var res = await fetchWithTimeout(MYMEMORY_ENDPOINT_BASE + encodeURIComponent(text), {}, 6000);
+      if (!res.ok) throw new Error("MyMemory HTTP " + res.status);
+      var data = await res.json();
+      var translated = data && data.responseData && data.responseData.translatedText;
+      if (!translated) throw new Error("MyMemory empty");
+      debugLog("dict_route", { label: label, via: "mymemory" });
+      return String(translated).trim();
+    }
+
     async function lookupWordFree(word) {
       var k = "D::" + word.toLowerCase();
       if (wordCache[k]) {
@@ -1933,18 +1955,25 @@
         return wordCache[k];
       }
       debugLog("wordCache MISS", k);
-      var res = await fetchWithTimeout(GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE + encodeURIComponent(word), {}, 6000);
-      var data = await res.json();
-      var primary = data[0] ? data[0].map(function (x) { return x[0]; }).join("") : "";
-      var entries = [];
-      if (Array.isArray(data[1])) {
-        data[1].forEach(function (g) {
-          var terms = (g[1] || []).slice(0, 5);
-          if (terms.length) entries.push({ pos: g[0], terms: terms });
-        });
+      var url = GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE + encodeURIComponent(word);
+      try {
+        var data = await fetchGoogleTranslateJson(url, "word");
+        var primary = data[0] ? data[0].map(function (x) { return x[0]; }).join("") : "";
+        var entries = [];
+        if (Array.isArray(data[1])) {
+          data[1].forEach(function (g) {
+            var terms = (g[1] || []).slice(0, 5);
+            if (terms.length) entries.push({ pos: g[0], terms: terms });
+          });
+        }
+        wordCache[k] = { primary: primary, entries: entries };
+        return wordCache[k];
+      } catch (e) {
+        debugLog("word_worker_fail", { word: word, err: e && e.message });
+        var fb = await fetchMyMemoryFallback(word, "word");
+        wordCache[k] = { primary: fb, entries: [] };
+        return wordCache[k];
       }
-      wordCache[k] = { primary: primary, entries: entries };
-      return wordCache[k];
     }
 
     async function translateSentFree(sent) {
@@ -1953,11 +1982,19 @@
         return sentCache[sent];
       }
       debugLog("sentCache MISS", sent.slice(0, 30));
-      var res = await fetchWithTimeout(GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE + encodeURIComponent(sent), {}, 6000);
-      var data = await res.json();
-      var en = data[0] ? data[0].map(function (x) { return x[0]; }).join("") : "";
-      sentCache[sent] = en;
-      return en;
+      var url = GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE + encodeURIComponent(sent);
+      try {
+        var data = await fetchGoogleTranslateJson(url, "sent");
+        var en = data[0] ? data[0].map(function (x) { return x[0]; }).join("") : "";
+        if (!en) throw new Error("empty translation");
+        sentCache[sent] = en;
+        return en;
+      } catch (e) {
+        debugLog("sent_worker_fail", { err: e && e.message });
+        var fb = await fetchMyMemoryFallback(sent, "sent");
+        sentCache[sent] = fb;
+        return fb;
+      }
     }
 
     async function lookupGemini(word, sentence, apiKey) {
@@ -1999,7 +2036,8 @@
       var sEl = document.querySelector('.sentence[data-sidx="' + sIdx + '"]');
       if (sEl) sEl.classList.add("selected");
 
-      selectedWord = wordEl.getAttribute("data-word");
+      var clickedWord = wordEl.getAttribute("data-word");
+      selectedWord = clickedWord;
       selectedSentIdx = sIdx;
       var sText = flatSentences[sIdx] ? flatSentences[sIdx].text : "";
 
@@ -2013,12 +2051,12 @@
       openSheet();
 
       var key = getApiKey();
-      var ck = "AI::" + selectedWord.toLowerCase() + "::" + sText;
+      var ck = "AI::" + clickedWord.toLowerCase() + "::" + sText;
       if (key) {
         try {
-          var ai = wordCache[ck] || await lookupGemini(selectedWord, sText, key);
+          var ai = wordCache[ck] || await lookupGemini(clickedWord, sText, key);
           wordCache[ck] = ai;
-          if (selectedWord !== wordEl.getAttribute("data-word") || selectedSentIdx !== sIdx) return;
+          if (selectedWord !== clickedWord || selectedSentIdx !== sIdx) return;
           $("lemmaTagEl").textContent = "원형: " + ai.lemma + " · " + ai.grammar;
           $("lemmaTagEl").classList.remove("hidden");
           $("wordMeaningsEl").innerHTML =
@@ -2029,20 +2067,31 @@
         } catch (e) {}
       }
 
-      try {
-        var res = await Promise.all([lookupWordFree(selectedWord), translateSentFree(sText)]);
-        if (selectedWord !== wordEl.getAttribute("data-word") || selectedSentIdx !== sIdx) return;
-        var d = res[0], html = "";
+      // 단어 사전과 문장 번역을 독립 실행 (한쪽 실패가 다른 쪽을 막지 않음)
+      lookupWordFree(clickedWord).then(function (d) {
+        if (selectedWord !== clickedWord || selectedSentIdx !== sIdx) return;
+        var html = "";
         if (d.primary) html += '<div class="dict-entry"><strong>' + escapeHtml(d.primary) + "</strong></div>";
         d.entries.forEach(function (en) {
           html += '<div class="dict-entry"><span class="pos-tag">' + escapeHtml(en.pos) + "</span>" + escapeHtml(en.terms.join(", ")) + "</div>";
         });
         $("wordMeaningsEl").innerHTML = html || "뜻을 찾지 못했습니다.";
-        $("sentenceEnEl").textContent = res[1] || "번역 실패";
-      } catch (e) {
-        $("wordMeaningsEl").textContent = "사전 조회 실패";
-        $("sentenceEnEl").textContent = "번역 실패";
-      }
+      }).catch(function (err) {
+        debugLog("onWordClick word err", err && err.message);
+        if (selectedWord === clickedWord && selectedSentIdx === sIdx) {
+          $("wordMeaningsEl").textContent = "사전 조회 실패";
+        }
+      });
+
+      translateSentFree(sText).then(function (en) {
+        if (selectedWord !== clickedWord || selectedSentIdx !== sIdx) return;
+        $("sentenceEnEl").textContent = en || "번역 실패";
+      }).catch(function (err) {
+        debugLog("onWordClick sent err", err && err.message);
+        if (selectedWord === clickedWord && selectedSentIdx === sIdx) {
+          $("sentenceEnEl").textContent = "번역 실패";
+        }
+      });
     }
 
     function openSheet() { $("inspector").classList.add("mobile-open"); document.body.classList.add("sheet-open"); }
