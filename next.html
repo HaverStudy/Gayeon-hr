@@ -1371,7 +1371,13 @@
           afterClean: afterCleanCount,
           credible: credible,
           droppedMdSamples: droppedMdSamples,
-          droppedNoiseSamples: droppedNoiseSamples
+          droppedNoiseSamples: droppedNoiseSamples,
+          rawTailPreview: (function () {
+            if (!paras.length) return raw.slice(0, 800);
+            var lastKey = paras[paras.length - 1].slice(0, 25);
+            var pos = raw.indexOf(lastKey);
+            return pos !== -1 ? raw.slice(pos, pos + 1200) : raw.slice(0, 1200);
+          })()
         } : null
       };
     }
