@@ -53,7 +53,7 @@
 
     .workspace { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
     .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
-    .toolbar select { padding: 6px 8px; font-size: 0.82rem; max-width: 235px; font-weight: 600; }
+    .toolbar select { padding: 6px 8px; font-size: 0.82rem; max-width: 250px; font-weight: 600; }
     .speed-box { display: inline-flex; align-items: center; gap: 5px; font-size: 0.8rem; color: var(--muted); background: #f8fafc; padding: 4px 9px; border-radius: 8px; border: 1px solid var(--border); }
     .reader-box { border-radius: 10px; padding: 4px 6px; transition: background 0.2s; }
     .reader-box.speaking-all { background: #f0fdf4; }
@@ -113,17 +113,17 @@
       <h1>🇭🇷 크로아티아어 리더 & 단어·문장 번역기</h1>
       <div class="row">
         <span id="jsBadge" class="pill">🔴 로딩 중</span>
-        <button type="button" id="apiToggleBtn" class="btn-outline btn-sm">⚙️ Gemini API 키</button>
+        <button type="button" id="apiToggleBtn" class="btn-outline btn-sm">⚙️ AI API 키</button>
       </div>
     </header>
 
     <div id="apiPanel" class="card hidden">
       <div class="row">
-        <input type="password" id="apiKeyInput" placeholder="AIzaSy... (없어도 무료 작동)" style="flex:1; min-width:210px;" />
+        <input type="password" id="apiKeyInput" placeholder="AIzaSy... 또는 AQ.... (없어도 무료 작동)" style="flex:1; min-width:210px;" />
         <button type="button" id="saveKeyBtn" class="btn-primary btn-sm">저장</button>
         <button type="button" id="clearKeyBtn" class="btn-secondary btn-sm">삭제</button>
       </div>
-      <div class="hint">🔒 키는 내 브라우저에만 저장됩니다. (AI 성우는 무료 하루 10회 제한 / 공통 표준 음성은 무제한)</div>
+      <div class="hint">🔒 키는 내 브라우저에만 저장됩니다. (역할: ① 추출 기사 노이즈 2차 검수 ② 단어 원형·문법·영/한 사전 및 문장 번역 보완)</div>
     </div>
 
     <div class="card">
@@ -176,12 +176,8 @@
             <input type="range" id="rateSlider" min="0.7" max="1.3" step="0.1" value="1.0" />
             <strong id="rateVal">1.0x</strong>
           </div>
-          <select id="voiceSelect" title="음성 선택 (PC·모바일 동일)">
+          <select id="voiceSelect" title="음성 선택">
             <option value="GOOGLE" selected>🌐 공통 표준 음성 (무제한 · PC/폰 동일)</option>
-            <option value="Orus">👨 AI 남성 · Orus (하루 10회 무료)</option>
-            <option value="Puck">👨 AI 남성 · Puck (하루 10회 무료)</option>
-            <option value="Aoede">👩 AI 여성 · Aoede (하루 10회 무료)</option>
-            <option value="Kore">👩 AI 여성 · Kore (하루 10회 무료)</option>
             <option value="DEVICE">📱 기기 기본 음성 (오프라인 무제한)</option>
           </select>
         </div>
@@ -241,8 +237,8 @@
     var STORAGE_KEY = "hr_reader_gemini_key";
     var VOICE_PREF_KEY = "hr_reader_voice_pref_v2";
     var WORKER_PROXY_BASE = "https://gayeon-hr.akw200245.workers.dev";
-    var GEMINI_TTS_ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent";
     var GEMINI_FLASH_ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+    var VERTEX_FLASH_ENDPOINT_BASE = "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent";
     var GOOGLE_TTS_ENDPOINT_BASE = WORKER_PROXY_BASE + "/tts?tl=hr&q=";
     var GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&dt=bd&q=";
     var GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&q=";
@@ -252,8 +248,6 @@
     var WORKER_HTML_TIMEOUT_MS = 10000;
     var JINA_FALLBACK_TIMEOUT_MS = 20000;
     var GOOGLE_TTS_MAX_CHUNK_LEN = 170;
-    var GEMINI_TTS_MAX_FULL_TEXT_LEN = 3800;
-    var GEMINI_TTS_TIMEOUT_MS = 25000;
     var DEFAULT_FETCH_TIMEOUT_MS = 10000;
 
     var memKey = "";
@@ -267,7 +261,6 @@
     var wordCache = {};
     var sentCache = {};
     var paraEnCache = {};
-    var audioCache = {};
 
     var selectedWord = "";
     var selectedSentIdx = -1;
@@ -276,8 +269,6 @@
     var ttsActionStartMs = 0;
     var skipGtxWorker = false;
 
-    var SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
-
     var IS_DEBUG = /[?&]debug=1(?:&|$)/.test(window.location.search);
     var debugBuffer = [];
     var debugPreEl = null;
@@ -285,6 +276,7 @@
     function $(id) { return document.getElementById(id); }
     function getSharedAudio() { return $("sharedAudio"); }
     function ttsElapsed() { return ttsActionStartMs ? (Date.now() - ttsActionStartMs) : 0; }
+    function isVertexAqKey(key) { return /^AQ\./i.test(String(key || "").trim()); }
 
     // ===== 저장소·유틸 =====
     function debugLog() {
@@ -335,7 +327,7 @@
       panel.className = "debug-panel";
       panel.innerHTML =
         '<div class="row" style="justify-content:space-between;">' +
-        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4.3-iOS-Wiktionary)</strong>' +
+        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4.5-Clean-Final)</strong>' +
         '  <div class="row">' +
         '    <button type="button" id="copyDebugBtn" class="btn-primary btn-sm">📋 로그 복사</button>' +
         '    <button type="button" id="clearDebugBtn" class="btn-secondary btn-sm">지우기</button>' +
@@ -427,8 +419,15 @@
     function getApiKey() { return $("apiKeyInput").value.trim() || safeGet(STORAGE_KEY, memKey); }
 
     function updateApiBtn() {
-      var has = Boolean(getApiKey());
-      $("apiToggleBtn").textContent = has ? "⚙️ Gemini AI 활성 ✓" : "⚙️ Gemini API 키";
+      var key = getApiKey();
+      var has = Boolean(key);
+      if (!has) {
+        $("apiToggleBtn").textContent = "⚙️ AI API 키";
+      } else if (isVertexAqKey(key)) {
+        $("apiToggleBtn").textContent = "⚙️ Vertex AI 활성 ✓";
+      } else {
+        $("apiToggleBtn").textContent = "⚙️ Gemini AI 활성 ✓";
+      }
       $("apiToggleBtn").classList.toggle("active", has);
     }
 
@@ -459,75 +458,8 @@
     }
 
     // =========================================================
-    // 3중 음성 엔진: ① 무제한 공통 표준 음성(Worker /tts) ② AI 성우 ③ 기기 기본
+    // 2중 무료 음성 엔진: ① 공통 표준 음성(Worker /tts) ② 기기 기본 음성
     // =========================================================
-    // ===== 오디오 엔진 =====
-    function unlockMobileAudio() {
-      var audio = getSharedAudio();
-      return new Promise(function (resolve) {
-        var done = false;
-        function finish(ok, err) {
-          if (done) return;
-          done = true;
-          clearTimeout(timer);
-          debugLog("unlockMobileAudio", { ok: ok, tMs: ttsElapsed(), err: err || null });
-          resolve(ok);
-        }
-        var timer = setTimeout(function () { finish(false, "timeout"); }, 300);
-        try {
-          audio.pause();
-          audio.onended = null;
-          audio.onerror = null;
-          audio.src = SILENT_WAV;
-          var p = audio.play();
-          if (p && typeof p.then === "function") {
-            p.then(function () {
-              audio.pause();
-              try { audio.currentTime = 0; } catch (e) {}
-              finish(true);
-            }).catch(function (err) {
-              finish(false, err && err.message);
-            });
-          } else {
-            finish(true);
-          }
-        } catch (e) {
-          finish(false, e && e.message);
-        }
-      });
-    }
-
-    function base64ToUint8Array(b64) {
-      var bin = atob(b64);
-      var bytes = new Uint8Array(bin.length);
-      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return bytes;
-    }
-
-    function pcmToWavUrl(base64Pcm, sampleRate) {
-      var pcm = base64ToUint8Array(base64Pcm);
-      var rate = sampleRate || 24000;
-      var header = new ArrayBuffer(44);
-      var view = new DataView(header);
-      function writeStr(off, s) {
-        for (var i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
-      }
-      writeStr(0, "RIFF");
-      view.setUint32(4, 36 + pcm.length, true);
-      writeStr(8, "WAVE");
-      writeStr(12, "fmt ");
-      view.setUint32(16, 16, true);
-      view.setUint16(20, 1, true);
-      view.setUint16(22, 1, true);
-      view.setUint32(24, rate, true);
-      view.setUint32(28, rate * 2, true);
-      view.setUint16(32, 2, true);
-      view.setUint16(34, 16, true);
-      writeStr(36, "data");
-      view.setUint32(40, pcm.length, true);
-      return URL.createObjectURL(new Blob([header, pcm], { type: "audio/wav" }));
-    }
-
     function splitForGoogleTts(text) {
       var maxLen = GOOGLE_TTS_MAX_CHUNK_LEN;
       var clean = text.replace(/\s+/g, " ").trim();
@@ -648,67 +580,6 @@
       playNextChunk();
     }
 
-    async function fetchGeminiAudioUrl(text, voiceName, apiKey, runId) {
-      var ck = voiceName + "::" + text;
-      if (audioCache[ck]) return { url: audioCache[ck], error: null, isDailyLimit: false };
-
-      var prompt =
-        "Read the following Croatian/Bosnian text aloud naturally in standard Ijekavian pronunciation, " +
-        "keeping one consistent voice from start to finish without adding or translating any words:\n\n" + text;
-
-      var endpoint = GEMINI_TTS_ENDPOINT_BASE + "?key=" + encodeURIComponent(apiKey);
-      var bodyStr = JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          responseModalities: ["AUDIO"],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: voiceName }
-            }
-          }
-        }
-      });
-
-      try {
-        if (runId !== undefined && runId !== playRunId) return { url: null, error: "cancelled", isDailyLimit: false };
-        var res = await fetchWithTimeout(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: bodyStr
-        }, GEMINI_TTS_TIMEOUT_MS);
-
-        if (!res.ok) {
-          var errObj = await res.json().catch(function () { return {}; });
-          var msg = (errObj.error && errObj.error.message) || ("HTTP " + res.status);
-          var isDaily = res.status === 429 && (/per day|free_tier_requests|limit:\s*10/i.test(msg));
-          return { url: null, error: msg, isDailyLimit: isDaily };
-        }
-
-        var data = await res.json();
-        var parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
-        var audioPart = parts.find(function (p) { return p.inlineData && p.inlineData.data; });
-        if (!audioPart) return { url: null, error: "오디오 데이터가 비어 있습니다.", isDailyLimit: false };
-
-        var mime = audioPart.inlineData.mimeType || "audio/L16;rate=24000";
-        var b64 = audioPart.inlineData.data;
-        var blobUrl = "";
-
-        if (/pcm|L16/i.test(mime)) {
-          var rateMatch = mime.match(/rate=(\d+)/i);
-          var rate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
-          blobUrl = pcmToWavUrl(b64, rate);
-        } else {
-          var rawBytes = base64ToUint8Array(b64);
-          blobUrl = URL.createObjectURL(new Blob([rawBytes], { type: mime }));
-        }
-
-        audioCache[ck] = blobUrl;
-        return { url: blobUrl, error: null, isDailyLimit: false };
-      } catch (e) {
-        return { url: null, error: e.message || "네트워크 오류", isDailyLimit: false };
-      }
-    }
-
     function speakDeviceSingle(text, onDone, runId) {
       var cleanText = String(text || "").trim();
       var myRunId = runId !== undefined ? runId : playRunId;
@@ -796,14 +667,12 @@
       $("readerBox").classList.remove("speaking-all");
     }
 
-    async function speakSingleItem(text, triggerBtn, defaultBtnLabel) {
+    function speakSingleItem(text) {
       if (!text) return;
       ttsActionStartMs = Date.now();
       stopAllAudio();
       var runId = ++playRunId;
       var voiceName = $("voiceSelect").value;
-      var apiKey = getApiKey();
-      var audio = getSharedAudio();
       debugLog("TTS single start", { voice: voiceName, len: text.length, runId: runId });
 
       var done = function (ok, error) {
@@ -811,55 +680,9 @@
         if (!ok) $("statusMsg").textContent = "⚠️ 음성 재생 실패: " + (error || "알 수 없는 오류");
       };
 
-      if (voiceName === "GOOGLE") {
-        playGoogleTtsText(text, runId, done);
-        return;
-      }
       if (voiceName === "DEVICE") {
         speakDeviceSingle(text, done, runId);
-        return;
-      }
-      if (!apiKey) {
-        $("statusMsg").textContent = "ℹ️ Gemini API 키가 없어 [🌐 공통 표준 음성]으로 재생합니다.";
-        playGoogleTtsText(text, runId, done);
-        return;
-      }
-
-      await unlockMobileAudio();
-      if (runId !== playRunId) return;
-
-      if (triggerBtn) triggerBtn.textContent = "⏳ 로딩...";
-      var res = await fetchGeminiAudioUrl(text, voiceName, apiKey, runId);
-      if (runId !== playRunId) return;
-      if (triggerBtn && defaultBtnLabel) triggerBtn.textContent = defaultBtnLabel;
-
-      if (res.url) {
-        var settled = false;
-        function fallback(reason) {
-          if (settled || runId !== playRunId) return;
-          settled = true;
-          audio.onended = null;
-          audio.onerror = null;
-          $("statusMsg").textContent = "ℹ️ AI 음성 재생에 실패해 공통 음성으로 전환합니다.";
-          playGoogleTtsText(text, runId, done);
-        }
-        audio.onended = function () {
-          if (settled || runId !== playRunId) return;
-          settled = true;
-          audio.onended = null;
-          audio.onerror = null;
-        };
-        audio.onerror = function () { fallback("AI 오디오 오류"); };
-        audio.src = res.url;
-        audio.playbackRate = parseFloat($("rateSlider").value) || 1.0;
-        audio.load();
-        audio.play().catch(function () { fallback("브라우저 재생 차단"); });
       } else {
-        if (res.isDailyLimit) {
-          $("statusMsg").textContent = "⚠️ Gemini AI 성우 무료 한도 초과 → 공통 표준 음성으로 재생합니다.";
-        } else {
-          $("statusMsg").textContent = "⚠️ AI 성우 호출 실패 → 공통 표준 음성으로 재생합니다.";
-        }
         playGoogleTtsText(text, runId, done);
       }
     }
@@ -873,7 +696,7 @@
       return all.join("\n\n");
     }
 
-    async function startPlayAll() {
+    function startPlayAll() {
       var fullText = buildFullArticleText();
       if (!fullText) return;
 
@@ -882,10 +705,9 @@
       var runId = ++playRunId;
       isPlayingAll = true;
       var voiceName = $("voiceSelect").value;
-      var apiKey = getApiKey();
-      var audio = getSharedAudio();
       debugLog("TTS playAll start", { voice: voiceName, len: fullText.length, runId: runId, tMs: ttsElapsed() });
       $("readerBox").classList.add("speaking-all");
+      $("playAllBtn").textContent = "⏸ 정지";
 
       function finishAll(ok, error) {
         if (runId !== playRunId) return;
@@ -897,87 +719,18 @@
         }
       }
 
-      function playGoogleFallback(message) {
-        debugLog("TTS playAll fallback -> GOOGLE", message || "");
-        if (message) $("statusMsg").textContent = message;
-        $("playAllBtn").textContent = "⏸ 정지";
-        playGoogleTtsText(fullText, runId, finishAll);
-      }
-
-      if (voiceName === "GOOGLE") {
-        $("playAllBtn").textContent = "⏸ 정지";
-        $("statusMsg").textContent = "🔊 공통 표준 음성 낭독 중 — 재생 중에도 단어를 눌러 뜻을 확인할 수 있습니다.";
-        playGoogleTtsText(fullText, runId, finishAll);
-        return;
-      }
-
       if (voiceName === "DEVICE") {
-        $("playAllBtn").textContent = "⏸ 정지";
         $("statusMsg").textContent = "🔊 기기 기본 음성 낭독 중 — 재생 중에도 단어를 눌러 뜻을 확인할 수 있습니다.";
         speakDeviceSingle(fullText, finishAll, runId);
-        return;
+      } else {
+        $("statusMsg").textContent = "🔊 공통 표준 음성 낭독 중 — 재생 중에도 단어를 눌러 뜻을 확인할 수 있습니다.";
+        playGoogleTtsText(fullText, runId, finishAll);
       }
-
-      if (!apiKey) {
-        playGoogleFallback("ℹ️ Gemini API 키가 없어 공통 표준 음성으로 전체 낭독합니다.");
-        return;
-      }
-
-      if (fullText.length > GEMINI_TTS_MAX_FULL_TEXT_LEN) {
-        playGoogleFallback("ℹ️ 기사가 길어 AI 성우의 일부 누락을 방지하기 위해 전체 공통 음성으로 낭독합니다.");
-        return;
-      }
-
-      await unlockMobileAudio();
-      if (!isPlayingAll || runId !== playRunId) return;
-
-      $("playAllBtn").textContent = "⏳ 음성 생성 중...";
-      $("statusMsg").textContent = "🎙️ [" + voiceName + "] 성우가 기사 전체 음성을 준비하는 중입니다...";
-      var res = await fetchGeminiAudioUrl(fullText, voiceName, apiKey, runId);
-      if (!isPlayingAll || runId !== playRunId) return;
-
-      if (!res.url) {
-        var fallbackMessage = res.isDailyLimit
-          ? "⚠️ Gemini AI 성우 일일 한도 초과 — 전체 공통 음성으로 전환합니다."
-          : "⚠️ AI 성우 생성 실패 — 전체 공통 음성으로 전환합니다.";
-        playGoogleFallback(fallbackMessage);
-        return;
-      }
-
-      var settled = false;
-      function fallbackFromGemini(reason) {
-        if (settled || runId !== playRunId) return;
-        settled = true;
-        audio.onended = null;
-        audio.onerror = null;
-        playGoogleFallback("ℹ️ AI 음성 재생에 실패해 전체 공통 음성으로 다시 재생합니다.");
-      }
-
-      $("playAllBtn").textContent = "⏸ 정지";
-      $("statusMsg").textContent = "🔊 [" + voiceName + "] AI 성우 낭독 중 — 재생 중에도 단어를 눌러 뜻을 확인할 수 있습니다.";
-      audio.onended = function () {
-        if (settled || runId !== playRunId) return;
-        settled = true;
-        audio.onended = null;
-        audio.onerror = null;
-        finishAll(true);
-      };
-      audio.onerror = function () { fallbackFromGemini("AI 오디오 오류"); };
-      audio.src = res.url;
-      audio.playbackRate = parseFloat($("rateSlider").value) || 1.0;
-      audio.load();
-      audio.play().catch(function () { fallbackFromGemini("브라우저 재생 차단"); });
     }
 
     // =========================================================
-    // 4계층 기사 추출 엔진:
-    // ① RawFetcher (Worker 1순위 + Jina 2순위)
-    // ② SiteProfiles (언론사별 선언형 어댑터)
-    // ③ ArticleClusterer (통합 토크나이저 + 연속 본문 클러스터링)
-    // ④ AiQualityGate (선택적 사후 검수)
+    // 4계층 기사 추출 엔진
     // =========================================================
-    // ===== 기사 추출 =====
-
     var SITE_PROFILES = [
       {
         name: "24sata.hr",
@@ -1763,6 +1516,42 @@
       }
     }
 
+    // 공통 AI JSON 호출 헬퍼 (AIzaSy: AI Studio / AQ.: Vertex AI 자동 라우팅)
+    async function callGeminiFlashJson(prompt, responseSchema, temperature, apiKey, timeoutMs) {
+      var useVertex = isVertexAqKey(apiKey);
+      var base = useVertex ? VERTEX_FLASH_ENDPOINT_BASE : GEMINI_FLASH_ENDPOINT_BASE;
+      var endpoint = base + "?key=" + encodeURIComponent(apiKey);
+
+      var res = await fetchWithTimeout(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: temperature,
+            responseMimeType: "application/json",
+            responseSchema: responseSchema
+          }
+        })
+      }, timeoutMs || 9000);
+
+      if (!res.ok) {
+        var errObj = await res.json().catch(function () { return {}; });
+        var errMsg = (errObj.error && errObj.error.message) || ("HTTP " + res.status);
+        debugLog("gemini_flash_fail", { via: useVertex ? "vertex_aq" : "aistudio", status: res.status, msg: errMsg });
+        throw new Error(errMsg);
+      }
+
+      var data = await res.json();
+      var textOut = data && data.candidates && data.candidates[0] && data.candidates[0].content &&
+                    data.candidates[0].content.parts && data.candidates[0].content.parts[0] &&
+                    data.candidates[0].content.parts[0].text;
+      if (!textOut) throw new Error("empty response");
+      debugLog("gemini_flash_ok", { via: useVertex ? "vertex_aq" : "aistudio" });
+      return JSON.parse(textOut);
+    }
+
+    // AI 역할 ①: 추출된 기사 본문 2차 노이즈 검수
     async function reviewWithAiQualityGate(title, paragraphs, apiKey) {
       if (!apiKey || paragraphs.length < 2) {
         debugLog("AiQualityGate", { skipped: true, reason: apiKey ? "too_short" : "no_api_key" });
@@ -1780,29 +1569,15 @@
         "Remove ONLY clear leftover noise (ads, cookie notices, comments, photo credits, unrelated promoted stories).\n\n" +
         numbered;
 
-      var endpoint = GEMINI_FLASH_ENDPOINT_BASE + "?key=" + encodeURIComponent(apiKey);
-      var res = await fetchWithTimeout(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0,
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: "OBJECT",
-              properties: {
-                keep_indices: { type: "ARRAY", items: { type: "INTEGER" } }
-              },
-              required: ["keep_indices"]
-            }
-          }
-        })
-      }, 9000);
+      var schema = {
+        type: "OBJECT",
+        properties: {
+          keep_indices: { type: "ARRAY", items: { type: "INTEGER" } }
+        },
+        required: ["keep_indices"]
+      };
 
-      if (!res.ok) return { paragraphs: paragraphs, reviewed: false };
-      var data = await res.json();
-      var parsed = JSON.parse(data.candidates[0].content.parts[0].text);
+      var parsed = await callGeminiFlashJson(prompt, schema, 0, apiKey, 9000);
       var idxList = Array.isArray(parsed.keep_indices) ? parsed.keep_indices : [];
 
       var seenIdx = {};
@@ -1854,7 +1629,7 @@
           var qa = await reviewWithAiQualityGate(title, paragraphs, apiKey);
           if (qa.reviewed) {
             paragraphs = qa.paragraphs;
-            methodLabel += " + AI 검수";
+            methodLabel += isVertexAqKey(apiKey) ? " + Vertex 검수" : " + AI 검수";
           }
         } catch (e) {
           // AI 검수 실패 시 클러스터 추출 결과 유지
@@ -1923,7 +1698,6 @@
       closeSheet();
     }
 
-    // Google Translate 1순위 직접 -> 2순위 Worker 프록시 (429 확인 시 세션 내 생략)
     async function fetchGoogleTranslateJson(targetUrl, label) {
       try {
         var res = await fetchWithTimeout(targetUrl, {}, 3500);
@@ -1951,7 +1725,6 @@
       return wData;
     }
 
-    // MyMemory 무료 번역 폴백 (기본 뜻 + 후보 번역 목록 반환)
     async function fetchMyMemoryFallback(text, label) {
       var res = await fetchWithTimeout(MYMEMORY_ENDPOINT_BASE + encodeURIComponent(text), {}, 6000);
       if (!res.ok) throw new Error("MyMemory HTTP " + res.status);
@@ -1975,7 +1748,6 @@
       return { primary: primary, alts: alts };
     }
 
-    // Wiktionary 세르보크로아티아어(sh) 품사·문법형·원형 사전 조회
     async function fetchWiktionaryRaw(term) {
       var url = WIKTIONARY_DEF_ENDPOINT_BASE + encodeURIComponent(term.toLowerCase());
       var res = await fetchWithTimeout(url, {}, 5000);
@@ -2010,7 +1782,6 @@
         var first = await fetchWiktionaryRaw(word);
         if (!first || !first.entries.length) return [];
         var out = first.entries.slice(0, 3);
-        // 굴절형("instrumental singular of majka")이면 원형 뜻도 1회 추가 조회
         if (first.lemmaHint) {
           var base = await fetchWiktionaryRaw(first.lemmaHint).catch(function () { return null; });
           if (base && base.entries.length) {
@@ -2089,34 +1860,21 @@
       }
     }
 
+    // AI 역할 ②: 클릭 단어 원형·문법·영/한 사전 및 문장 번역 보완
     async function lookupGemini(word, sentence, apiKey) {
       var prompt = '크로아티아어/보스니아어 문장 속 단어 "' + word + '"를 분석하고 문장 전체를 자연스러운 영어로 번역해 주세요.\n문장: "' + sentence + '"';
-      var endpoint = GEMINI_FLASH_ENDPOINT_BASE + "?key=" + encodeURIComponent(apiKey);
-      var res = await fetchWithTimeout(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.2,
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: "OBJECT",
-              properties: {
-                lemma: { type: "STRING" },
-                grammar: { type: "STRING" },
-                dict_meanings_en: { type: "STRING" },
-                dict_meanings_ko: { type: "STRING" },
-                sentence_en: { type: "STRING" }
-              },
-              required: ["lemma", "grammar", "dict_meanings_en", "dict_meanings_ko", "sentence_en"]
-            }
-          }
-        })
-      }, 9000);
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      var data = await res.json();
-      return JSON.parse(data.candidates[0].content.parts[0].text);
+      var schema = {
+        type: "OBJECT",
+        properties: {
+          lemma: { type: "STRING" },
+          grammar: { type: "STRING" },
+          dict_meanings_en: { type: "STRING" },
+          dict_meanings_ko: { type: "STRING" },
+          sentence_en: { type: "STRING" }
+        },
+        required: ["lemma", "grammar", "dict_meanings_en", "dict_meanings_ko", "sentence_en"]
+      };
+      return await callGeminiFlashJson(prompt, schema, 0.2, apiKey, 9000);
     }
 
     async function onWordClick(wordEl) {
@@ -2156,7 +1914,9 @@
             '<div class="dict-entry"><span class="pos-tag">KO</span>' + escapeHtml(ai.dict_meanings_ko) + "</div>";
           $("sentenceEnEl").textContent = ai.sentence_en;
           return;
-        } catch (e) {}
+        } catch (e) {
+          debugLog("onWordClick ai_fallback", { err: e && e.message });
+        }
       }
 
       lookupWordFree(clickedWord).then(function (d) {
@@ -2195,7 +1955,11 @@
       updateApiBtn();
 
       var savedVoice = safeGet(VOICE_PREF_KEY, memVoice);
-      if (savedVoice) $("voiceSelect").value = savedVoice;
+      if (savedVoice !== "GOOGLE" && savedVoice !== "DEVICE") {
+        savedVoice = "GOOGLE";
+        safeSet(VOICE_PREF_KEY, savedVoice);
+      }
+      $("voiceSelect").value = savedVoice;
 
       try { if (window.speechSynthesis) window.speechSynthesis.getVoices(); } catch (e) {}
 
@@ -2212,12 +1976,14 @@
         memKey = k; safeSet(STORAGE_KEY, k);
         wordCache = {}; sentCache = {}; updateApiBtn();
         $("apiPanel").classList.add("hidden");
-        $("statusMsg").textContent = "✅ Gemini API 키가 저장되었습니다!";
+        $("statusMsg").textContent = isVertexAqKey(k)
+          ? "✅ Vertex AI(AQ.) 키가 저장되었습니다! (기사 2차 검수 · 단어/문장 사전 보완 활성화)"
+          : "✅ Gemini API 키가 저장되었습니다! (기사 2차 검수 · 단어/문장 사전 보완 활성화)";
       });
       $("clearKeyBtn").addEventListener("click", function () {
         memKey = ""; safeRemove(STORAGE_KEY);
         $("apiKeyInput").value = ""; wordCache = {}; sentCache = {}; updateApiBtn();
-        $("statusMsg").textContent = "API 키가 삭제되었습니다.";
+        $("statusMsg").textContent = "API 키가 삭제되었습니다. (무료 모드로 동작)";
       });
     }
 
@@ -2315,11 +2081,11 @@
       $("stopAllBtn").addEventListener("click", stopAllAudio);
 
       $("speakWordBtn").addEventListener("click", function () {
-        if (selectedWord) speakSingleItem(selectedWord, $("speakWordBtn"), "🔊 단어");
+        if (selectedWord) speakSingleItem(selectedWord);
       });
       $("speakSentBtn").addEventListener("click", function () {
         if (selectedSentIdx >= 0 && flatSentences[selectedSentIdx]) {
-          speakSingleItem(flatSentences[selectedSentIdx].text, $("speakSentBtn"), "🔊 문장 듣기");
+          speakSingleItem(flatSentences[selectedSentIdx].text);
         }
       });
       $("rateSlider").addEventListener("input", function (e) {
