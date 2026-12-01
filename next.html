@@ -240,22 +240,19 @@
     // ===== 상수·상태 =====
     var STORAGE_KEY = "hr_reader_gemini_key";
     var VOICE_PREF_KEY = "hr_reader_voice_pref_v2";
+    var WORKER_PROXY_BASE = "https://gayeon-hr.akw200245.workers.dev";
     var GEMINI_TTS_ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent";
     var GEMINI_FLASH_ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
     var GOOGLE_TTS_ENDPOINT_BASE = "https://translate.google.com/translate_tts?ie=UTF-8&tl=hr&client=tw-ob&q=";
     var GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&dt=bd&q=";
     var GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&q=";
 
-    var PROXY_HTML_TIMEOUT_MS = 10000;
-    var PROXY_JINA_TIMEOUT_MS = 22000;
-    var PROXY_JINA_RETRY_TIMEOUT_MS = 15000;
+    var WORKER_HTML_TIMEOUT_MS = 10000;
+    var JINA_FALLBACK_TIMEOUT_MS = 20000;
     var GOOGLE_TTS_MAX_CHUNK_LEN = 170;
     var GEMINI_TTS_MAX_FULL_TEXT_LEN = 3800;
     var GEMINI_TTS_TIMEOUT_MS = 25000;
     var DEFAULT_FETCH_TIMEOUT_MS = 10000;
-    var EXTRACT_STRONG_SCORE = 700;
-    var EXTRACT_MIN_PARAGRAPHS = 3;
-    var EXTRACT_GRACE_DELAY_MS = 1500;
 
     var memKey = "";
     var memVoice = "GOOGLE";
@@ -311,7 +308,7 @@
       panel.className = "debug-panel";
       panel.innerHTML =
         '<div class="row" style="justify-content:space-between;">' +
-        '  <strong>🛠️ 디버그 패널 (?debug=1)</strong>' +
+        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4-Worker)</strong>' +
         '  <div class="row">' +
         '    <button type="button" id="copyDebugBtn" class="btn-primary btn-sm">📋 로그 복사</button>' +
         '    <button type="button" id="clearDebugBtn" class="btn-secondary btn-sm">지우기</button>' +
@@ -340,7 +337,7 @@
       window.addEventListener("unhandledrejection", function (ev) {
         debugLog("unhandledrejection", String(ev && ev.reason));
       });
-      debugLog("env", { origin: window.location.origin, protocol: window.location.protocol });
+      debugLog("env", { origin: window.location.origin, worker: WORKER_PROXY_BASE });
     }
 
     function safeGet(k, fallback) {
@@ -865,9 +862,125 @@
     }
 
     // =========================================================
-    // 기사 추출 엔진: 통합 블록 토크나이저 + 본문 밀도 클러스터링
+    // 4계층 기사 추출 엔진:
+    // ① RawFetcher (Worker 1순위 + Jina 2순위)
+    // ② SiteProfiles (언론사별 선언형 어댑터)
+    // ③ ArticleClusterer (통합 토크나이저 + 연속 본문 클러스터링)
+    // ④ AiQualityGate (선택적 사후 검수)
     // =========================================================
     // ===== 기사 추출 =====
+
+    // --- [Layer 2] 언론사별 선언형 프로파일 ---
+    var SITE_PROFILES = [
+      {
+        name: "24sata.hr",
+        match: /(^|\.)24sata\.hr$/i,
+        titleSelectors: ["h1.article__title", "article h1", "h1"],
+        contentSelectors: ["[itemprop='articleBody']", ".article__text", ".article__content", ".article_wrap"],
+        removeSelectors: [
+          ".article__related", ".article__tags", ".article__comments", ".article__banner",
+          ".article__promo", "[class*='plus_']", "[class*='paywall']", "[class*='newsletter']",
+          "[class*='poll']", "[class*='video_box']", "[class*='box_related']"
+        ]
+      },
+      {
+        name: "avaz.ba",
+        match: /(^|\.)avaz\.ba$/i,
+        titleSelectors: ["article h1", "h1"],
+        contentSelectors: ["[itemprop='articleBody']", "[class*='article-content']", "[class*='articleBody']", "[class*='post-content']", "article"],
+        removeSelectors: [
+          "[class*='related']", "[class*='banner']", "[class*='promo']",
+          "[class*='share']", "[class*='comment']", "[class*='tags']", "[class*='newsletter']"
+        ]
+      },
+      {
+        name: "n1info",
+        match: /(^|\.)n1info\.(hr|ba|rs)$/i,
+        titleSelectors: ["h1.entry-title", "article h1", "h1"],
+        contentSelectors: [".entry-content", "[class*='article-body']", "[itemprop='articleBody']"],
+        removeSelectors: [".related-posts", ".sharedaddy", "[class*='banner']", "[class*='newsletter']"]
+      },
+      {
+        name: "hrt.hr",
+        match: /(^|\.)hrt\.hr$/i,
+        titleSelectors: ["article h1", "main h1", "h1"],
+        contentSelectors: ["[class*='article-body']", "[class*='article-content']", "[itemprop='articleBody']", "article"],
+        removeSelectors: ["[class*='related']", "[class*='gallery']", "[class*='share']"]
+      },
+      {
+        name: "rts.rs",
+        match: /(^|\.)rts\.rs$/i,
+        titleSelectors: ["h1", ".story-title"],
+        contentSelectors: ["#story-body", ".story-body", "[itemprop='articleBody']", "article"],
+        removeSelectors: [".related-stories", "[class*='banner']", "[class*='comment']"]
+      },
+      {
+        name: "kurir.rs",
+        match: /(^|\.)kurir\.rs$/i,
+        titleSelectors: ["article h1", "h1"],
+        contentSelectors: ["[itemprop='articleBody']", ".article-text", "[class*='article__content']"],
+        removeSelectors: [".related-box", "[class*='banner']", "[class*='promo']", "[class*='comment']"]
+      },
+      {
+        name: "hina.hr",
+        match: /(^|\.)hina\.hr$/i,
+        titleSelectors: ["h1", ".article-title"],
+        contentSelectors: [".article-body", ".article-content", "[itemprop='articleBody']", "article"],
+        removeSelectors: ["[class*='related']", "[class*='share']"]
+      },
+      {
+        name: "index.hr",
+        match: /(^|\.)index\.hr$/i,
+        titleSelectors: ["h1.title", "article h1", "h1"],
+        contentSelectors: [".text", ".article-text", "[itemprop='articleBody']"],
+        removeSelectors: [".related-articles", ".comments", "[class*='banner']", "[class*='promo']"]
+      },
+      {
+        name: "klix.ba",
+        match: /(^|\.)klix\.ba$/i,
+        titleSelectors: ["article h1", "h1"],
+        contentSelectors: ["#tekst", "[itemprop='articleBody']", "article"],
+        removeSelectors: ["[class*='related']", "[class*='banner']", "[class*='comment']"]
+      },
+      {
+        name: "hanza-hr",
+        match: /(^|\.)(jutarnji|slobodnadalmacija|sportske\.jutarnji)\.hr$/i,
+        titleSelectors: ["h1.item__title", "article h1", "h1"],
+        contentSelectors: [".item__body", "[itemprop='articleBody']", "article"],
+        removeSelectors: [".item__related", "[class*='banner']", "[class*='promo']", "[class*='newsletter']"]
+      },
+      {
+        name: "vecernji-net-tportal",
+        match: /(^|\.)(vecernji|net|tportal)\.hr$/i,
+        titleSelectors: ["article h1", "h1"],
+        contentSelectors: ["[itemprop='articleBody']", "[class*='article__body']", "[class*='article-body']", "[class*='article-content']", "article"],
+        removeSelectors: ["[class*='related']", "[class*='voyo']", "[class*='banner']", "[class*='promo']", "[class*='comment']"]
+      }
+    ];
+
+    var DEFAULT_SITE_PROFILE = {
+      name: "default",
+      titleSelectors: ["article h1", "main h1", "h1"],
+      contentSelectors: [
+        "[itemprop='articleBody']",
+        "[class*='article__content']", "[class*='article__body']", "[class*='article__text']",
+        "[class*='article-content']", "[class*='article-body']",
+        "[class*='entry-content']", "[class*='post-content']", "[class*='story-body']"
+      ],
+      removeSelectors: []
+    };
+
+    function getSiteProfile(url) {
+      try {
+        var host = new URL(url).hostname.toLowerCase();
+        for (var i = 0; i < SITE_PROFILES.length; i++) {
+          if (SITE_PROFILES[i].match.test(host)) return SITE_PROFILES[i];
+        }
+      } catch (e) {}
+      return DEFAULT_SITE_PROFILE;
+    }
+
+    // --- 공통 텍스트 판별 유틸 ---
     function normalizeForCompare(str) {
       return String(str || "")
         .toLowerCase()
@@ -898,7 +1011,6 @@
       return false;
     }
 
-    // 쿠키·댓글·플레이어·저작권 등 명확한 비기사 문구
     var HARD_BOILERPLATE = [
       "pristanak za kolacice", "obradu podataka", "consentmanager", "cookie banner",
       "povuci vasu privolu", "vasu privolu", "neosjetljivim informacijama s vaseg uredaja",
@@ -927,10 +1039,7 @@
       "privacy policy", "cookie policy", "accept and close", "kupi plus+", "postani plus+"
     ];
 
-    // 기사 종료 이후(댓글·관련기사·최신기사·저작권)를 가르는 하드 경계 패턴
     var HARD_BOUNDARY_RX = /^(?:komentari|komentiranje|pridruzi se raspravi|povezane vijesti|povezane teme|vezane vijesti|najcitanije|najnovije vijesti|vise iz rubrike|slicne vijesti|preporucujemo|related articles|related news|more stories|comments|oznake|tagovi|pratite nas)\b/i;
-
-    // 본문 중간에 끼어들지만 기사를 끝내지 않는 광고·안내 브리지
     var AD_BRIDGE_RX = /^(?:tekst se nastavlja|clanak se nastavlja|nastavak teksta|oglas|reklama|procitajte i|procitajte vise|pogledajte video|pogledajte i|vezani clanci|saznajte vise|izdvajamo|preuzmite aplikaciju|skini aplikaciju|primaj sve nove vijesti)\b/i;
 
     function hasProseEnding(text) {
@@ -953,7 +1062,16 @@
       return false;
     }
 
-    // 1. 통합 블록 분류기 (Markdown / DOM 공용)
+    function hasCredibleArticleBody(paragraphs) {
+      var credible = (paragraphs || []).filter(function (p) {
+        var t = String(p || "").trim();
+        return t.length >= 60 && /[.!?…:]/.test(t) && t.split(/\s+/).length >= 8;
+      });
+      if (credible.length >= 2) return true;
+      return credible.some(function (p) { return p.length >= 100; });
+    }
+
+    // --- [Layer 3] 통합 블록 분류기 + 연속 본문 밀도 클러스터링 ---
     function classifyTextBlock(plainText, meta, title) {
       var t = String(plainText || "").replace(/\s+/g, " ").trim();
       if (!t) return null;
@@ -963,21 +1081,11 @@
       var isHeading = !!(meta && meta.isHeading);
       var isDialogue = !!(meta && meta.isDialogue);
 
-      if (isDuplicateTitle(t, title)) {
-        return { text: t, kind: "title_anchor", score: 0 };
-      }
-      if (HARD_BOUNDARY_RX.test(folded) && t.length < 90) {
-        return { text: t, kind: "boundary", score: 0 };
-      }
-      if (hasHardBoilerplate(folded)) {
-        return { text: t, kind: "noise", score: -100, reason: "boilerplate" };
-      }
-      if (AD_BRIDGE_RX.test(folded) && t.length < 180) {
-        return { text: t, kind: "ad_bridge", score: 0 };
-      }
-      if (/^https?:\/\//i.test(t) || t.indexOf("[](") !== -1) {
-        return { text: t, kind: "nav", score: -40, reason: "url" };
-      }
+      if (isDuplicateTitle(t, title)) return { text: t, kind: "title_anchor", score: 0 };
+      if (HARD_BOUNDARY_RX.test(folded) && t.length < 90) return { text: t, kind: "boundary", score: 0 };
+      if (hasHardBoilerplate(folded)) return { text: t, kind: "noise", score: -100, reason: "boilerplate" };
+      if (AD_BRIDGE_RX.test(folded) && t.length < 180) return { text: t, kind: "ad_bridge", score: 0 };
+      if (/^https?:\/\//i.test(t) || t.indexOf("[](") !== -1) return { text: t, kind: "nav", score: -40, reason: "url" };
 
       if (/\|\s*(foto|photo|izvor|snimio|autor)\s*:/i.test(t) ||
           /^(foto|photo|izvor|snimio|ilustracija|piše|objavljeno|čitanje članka|screenshot|instagram)\s*:/i.test(t) ||
@@ -1001,7 +1109,6 @@
       if (isDialogue && linkRatio < 0.2 && t.length >= 4 && t.length <= 420) {
         return { text: t, kind: "dialogue", score: Math.min(80, t.length) };
       }
-
       if (isHeading && t.length < 180) {
         return { text: t, kind: "subheading", score: 0 };
       }
@@ -1013,32 +1120,377 @@
       var upperRatio = lettersOnly.length ? upperOnly.length / lettersOnly.length : 0;
       var endsLikeProse = hasProseEnding(t);
 
-      if (letterRatio < 0.48) {
-        return { text: t, kind: "noise", score: -30, reason: "low_letters" };
-      }
-      if (linkRatio >= 0.55 || (linkRatio >= 0.35 && t.length < 95)) {
-        return { text: t, kind: "nav", score: -45, reason: "link_heavy" };
-      }
-      if (!endsLikeProse && upperRatio > 0.7 && words.length <= 18) {
-        return { text: t, kind: "nav", score: -40, reason: "all_caps" };
-      }
-      if (/[a-zčćđšž][A-ZČĆĐŠŽ]/.test(t) && !endsLikeProse && t.length < 220) {
-        return { text: t, kind: "nav", score: -40, reason: "glued_tags" };
-      }
+      if (letterRatio < 0.48) return { text: t, kind: "noise", score: -30, reason: "low_letters" };
+      if (linkRatio >= 0.55 || (linkRatio >= 0.35 && t.length < 95)) return { text: t, kind: "nav", score: -45, reason: "link_heavy" };
+      if (!endsLikeProse && upperRatio > 0.7 && words.length <= 18) return { text: t, kind: "nav", score: -40, reason: "all_caps" };
+      if (/[a-zčćđšž][A-ZČĆĐŠŽ]/.test(t) && !endsLikeProse && t.length < 220) return { text: t, kind: "nav", score: -40, reason: "glued_tags" };
 
-      if (endsLikeProse && t.length >= 35 && words.length >= 5) {
-        return { text: t, kind: "prose", score: t.length + 40 };
-      }
-      if (t.length >= 160 && words.length >= 20 && linkRatio < 0.35) {
-        return { text: t, kind: "prose", score: t.length };
-      }
-      if (endsLikeProse && t.length >= 18 && words.length >= 3 && linkRatio < 0.2) {
-        return { text: t, kind: "short_prose", score: t.length };
-      }
+      if (endsLikeProse && t.length >= 35 && words.length >= 5) return { text: t, kind: "prose", score: t.length + 40 };
+      if (t.length >= 160 && words.length >= 20 && linkRatio < 0.35) return { text: t, kind: "prose", score: t.length };
+      if (endsLikeProse && t.length >= 18 && words.length >= 3 && linkRatio < 0.2) return { text: t, kind: "short_prose", score: t.length };
       return { text: t, kind: "short", score: -10, reason: "short_no_punct" };
     }
 
-    // 2-A. Jina 마크다운 -> 통합 블록 배열
+    function clusterMainArticleBlocks(blocks) {
+      var titleIdx = -1;
+      for (var t = 0; t < blocks.length && t < Math.max(25, Math.floor(blocks.length * 0.45)); t++) {
+        if (blocks[t].kind === "title_anchor") { titleIdx = t; break; }
+      }
+
+      var clusters = [];
+      var cur = null;
+      var gapCount = 0;
+      var noiseStreak = 0;
+      var sealedAfterMain = false;
+
+      function closeCurrent() {
+        if (cur && cur.proseCount > 0) clusters.push(cur);
+        cur = null;
+        gapCount = 0;
+        noiseStreak = 0;
+      }
+      function hasStrongClusterAlready() {
+        if (cur && cur.chars >= 200) return true;
+        return clusters.some(function (c) { return c.chars >= 200; });
+      }
+
+      for (var i = 0; i < blocks.length; i++) {
+        var b = blocks[i];
+
+        if (b.kind === "boundary") {
+          var alreadyStrong = hasStrongClusterAlready();
+          closeCurrent();
+          if (alreadyStrong) sealedAfterMain = true;
+          continue;
+        }
+
+        if (b.kind === "prose") {
+          if (!cur) {
+            cur = {
+              blocks: [], startIdx: i, endIdx: i, proseCount: 0, chars: 0,
+              afterBoundary: sealedAfterMain, beforeTitle: titleIdx !== -1 && i < titleIdx
+            };
+          }
+          cur.blocks.push(b);
+          cur.endIdx = i;
+          cur.proseCount++;
+          cur.chars += b.text.length;
+          gapCount = 0;
+          noiseStreak = 0;
+          continue;
+        }
+
+        if (b.kind === "dialogue" || b.kind === "short_prose") {
+          if (cur) {
+            cur.blocks.push(b);
+            cur.endIdx = i;
+            cur.chars += b.text.length;
+            gapCount = 0;
+            noiseStreak = 0;
+          }
+          continue;
+        }
+
+        if (b.kind === "media" || b.kind === "ad_bridge" || b.kind === "caption" ||
+            b.kind === "subheading" || b.kind === "divider" || b.kind === "title_anchor") {
+          if (cur) {
+            gapCount++;
+            if (gapCount > 12) closeCurrent();
+          }
+          continue;
+        }
+
+        if (cur) {
+          noiseStreak++;
+          gapCount++;
+          if (noiseStreak >= 3 || gapCount > 12) closeCurrent();
+        }
+      }
+      closeCurrent();
+
+      if (!clusters.length) return { paragraphs: [], score: 0, debugClusters: [] };
+
+      clusters.forEach(function (c) {
+        c.weight = c.chars + c.proseCount * 45 - (c.beforeTitle ? 1500 : 0) - (c.afterBoundary ? 5000 : 0);
+      });
+
+      var bestIdx = 0;
+      for (var k = 1; k < clusters.length; k++) {
+        if (clusters[k].weight > clusters[bestIdx].weight) bestIdx = k;
+      }
+
+      // 중간 광고·갤러리로 나뉜 본문 형제 클러스터 병합 (하드 경계 이전까지만)
+      var merged = [clusters[bestIdx]];
+      var lastEnd = clusters[bestIdx].endIdx;
+
+      for (var next = bestIdx + 1; next < clusters.length; next++) {
+        var cand = clusters[next];
+        if (cand.afterBoundary) break;
+        var hasBoundaryInGap = false;
+        var boilerplateInGap = 0;
+        for (var g = lastEnd + 1; g < cand.startIdx; g++) {
+          if (blocks[g].kind === "boundary") hasBoundaryInGap = true;
+          if (blocks[g].kind === "noise" && blocks[g].reason === "boilerplate") boilerplateInGap++;
+        }
+        var gapLen = cand.startIdx - lastEnd - 1;
+        if (!hasBoundaryInGap && boilerplateInGap < 2 && gapLen <= 20 && (cand.proseCount >= 2 || cand.chars >= 140)) {
+          merged.push(cand);
+          lastEnd = cand.endIdx;
+        } else {
+          break;
+        }
+      }
+
+      var seen = {};
+      var paras = [];
+      merged.forEach(function (c) {
+        c.blocks.forEach(function (b) {
+          var key = foldNoiseText(b.text);
+          if (!key || seen[key]) return;
+          seen[key] = true;
+          paras.push(b.text);
+        });
+      });
+
+      var credible = hasCredibleArticleBody(paras);
+      var totalChars = paras.reduce(function (s, p) { return s + p.length; }, 0);
+      return {
+        paragraphs: credible ? paras : [],
+        score: credible ? (totalChars + paras.length * 40) : 0,
+        debugClusters: IS_DEBUG ? clusters.map(function (c, idx) {
+          return {
+            idx: idx, start: c.startIdx, end: c.endIdx,
+            prose: c.proseCount, blocks: c.blocks.length, chars: c.chars,
+            weight: c.weight, afterBoundary: c.afterBoundary,
+            selected: merged.indexOf(c) !== -1
+          };
+        }) : null
+      };
+    }
+
+    // --- DOM 토크나이저 & HTML 파서 ---
+    function getTextLinkRatio(el, textLength) {
+      var linkedLength = 0;
+      el.querySelectorAll("a").forEach(function (a) {
+        linkedLength += (a.textContent || "").replace(/\s+/g, " ").trim().length;
+      });
+      return textLength ? linkedLength / textLength : 0;
+    }
+
+    function cleanDomClone(doc, profile) {
+      var clone = doc.body ? doc.body.cloneNode(true) : null;
+      if (!clone) return null;
+
+      var baseRemove = [
+        "script", "style", "noscript", "iframe", "svg", "video", "audio",
+        "nav", "footer", "aside", "form", "button", "input", "select", "textarea",
+        "[role='dialog']", "[role='navigation']", "#didomi-host", "#onetrust-consent-sdk",
+        "#cmpbox", "#cmpwrapper", "[class*='consentmanager']", ".jw-controls", ".vjs-control-bar",
+        "[class*='cookie']", "[id*='cookie']", "[class*='comment']", "[id*='comment']",
+        "[class*='sidebar']", "[class*='outbrain']", "[class*='taboola']",
+        "[class*='related']", "[class*='recommend']", "[class*='most-read']", "[class*='most_read']",
+        "[class*='latest-news']", "[class*='newsletter']"
+      ];
+      var allRemove = baseRemove.concat((profile && profile.removeSelectors) || []);
+
+      allRemove.forEach(function (sel) {
+        try {
+          clone.querySelectorAll(sel).forEach(function (el) {
+            if (el.matches("main, article, [itemprop='articleBody']")) return;
+            if (el.querySelector("[itemprop='articleBody']")) return;
+            el.remove();
+          });
+        } catch (e) {}
+      });
+      return clone;
+    }
+
+    function selectNonNestedRoots(container, selectors) {
+      var matched = [];
+      (selectors || []).forEach(function (sel) {
+        try {
+          container.querySelectorAll(sel).forEach(function (el) {
+            if (matched.indexOf(el) === -1) matched.push(el);
+          });
+        } catch (e) {}
+      });
+      return matched.filter(function (el) {
+        return !matched.some(function (other) { return other !== el && other.contains(el); });
+      });
+    }
+
+    function tokenizeElementsToBlocks(roots, title) {
+      var blocks = [];
+      var seenNodes = new Set();
+
+      roots.forEach(function (root) {
+        var nodes = root.querySelectorAll("h1, h2, h3, h4, p, blockquote, li, figure");
+        var pCount = 0;
+
+        nodes.forEach(function (el) {
+          if (seenNodes.has(el)) return;
+          seenNodes.add(el);
+          var tag = el.tagName;
+          if (tag === "FIGURE") {
+            blocks.push({ text: "", kind: "media", score: 0 });
+            return;
+          }
+          if (tag === "P" && el.querySelector("p")) return;
+          if (tag === "LI" && el.querySelector("p")) return;
+
+          var txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+          if (!txt) return;
+          if (tag === "P" || tag === "BLOCKQUOTE") pCount++;
+
+          var linkRatio = getTextLinkRatio(el, txt.length);
+          var isHeading = /^H[1-4]$/.test(tag);
+          var isDialogue = /^[-–—]\s+\S/.test(txt) && linkRatio < 0.2;
+          var blk = classifyTextBlock(txt, {
+            linkRatio: linkRatio, isHeading: isHeading, isDialogue: isDialogue
+          }, title);
+          if (blk) blocks.push(blk);
+        });
+
+        // <p>가 거의 없는 div 기반 기사 페이지 보조 스캔
+        if (pCount < 2) {
+          root.querySelectorAll("div").forEach(function (d) {
+            if (seenNodes.has(d) || d.querySelector("p, div, article, section, ul, ol")) return;
+            seenNodes.add(d);
+            var txt = (d.textContent || "").replace(/\s+/g, " ").trim();
+            if (txt.length < 40 || txt.length > 1800) return;
+            var linkRatio = getTextLinkRatio(d, txt.length);
+            var blk = classifyTextBlock(txt, {
+              linkRatio: linkRatio, isHeading: false, isDialogue: /^[-–—]\s+\S/.test(txt) && linkRatio < 0.2
+            }, title);
+            if (blk) blocks.push(blk);
+          });
+        }
+      });
+
+      return blocks;
+    }
+
+    function extractPageTitle(doc, profile) {
+      var sels = ((profile && profile.titleSelectors) || []).concat(["article h1", "main h1", "h1"]);
+      for (var i = 0; i < sels.length; i++) {
+        try {
+          var el = doc.querySelector(sels[i]);
+          if (el && el.textContent.trim().length >= 8) {
+            return el.textContent.replace(/\s+/g, " ").trim();
+          }
+        } catch (e) {}
+      }
+      var og = doc.querySelector('meta[property="og:title"]');
+      return (og && og.getAttribute("content") && og.getAttribute("content").trim()) || (doc.title || "").trim();
+    }
+
+    function extractEmbeddedArticle(doc, pageTitle) {
+      var found = null;
+      function inspectObj(obj, depth) {
+        if (!obj || typeof obj !== "object" || depth > 8) return;
+        if (Array.isArray(obj)) {
+          obj.forEach(function (item) { inspectObj(item, depth + 1); });
+          return;
+        }
+        if (obj["@graph"]) inspectObj(obj["@graph"], depth + 1);
+
+        var types = Array.isArray(obj["@type"]) ? obj["@type"] : [obj["@type"]];
+        var isArticle = types.some(function (tp) {
+          return typeof tp === "string" && /Article|BlogPosting|NewsArticle/i.test(tp);
+        });
+
+        if (isArticle && typeof obj.articleBody === "string" && obj.articleBody.trim().length >= 80) {
+          var body = obj.articleBody.trim();
+          var headline = obj.headline ? decodeHtmlEntities(String(obj.headline)).trim() : pageTitle;
+          var headlineMatches = !pageTitle || !obj.headline || isDuplicateTitle(headline, pageTitle);
+          if (headlineMatches && (!found || body.length > found.body.length)) {
+            found = { title: headline, body: body };
+          }
+        }
+
+        Object.keys(obj).forEach(function (k) {
+          if (k !== "@context" && typeof obj[k] === "object") inspectObj(obj[k], depth + 1);
+        });
+      }
+
+      doc.querySelectorAll('script[type="application/ld+json"], script#__NEXT_DATA__').forEach(function (s) {
+        try { inspectObj(JSON.parse(s.textContent), 0); } catch (e) {}
+      });
+      if (!found) return null;
+
+      var holder = document.createElement("div");
+      if (/<[a-z][\s\S]*>/i.test(found.body)) holder.innerHTML = found.body;
+      else holder.textContent = found.body;
+
+      var rawBlocks = Array.from(holder.querySelectorAll("p, blockquote"));
+      var lines = rawBlocks.length
+        ? rawBlocks.map(function (el) { return el.textContent || ""; })
+        : holder.textContent.split(/\n+/);
+
+      if (lines.length === 1 && lines[0].length > 420) {
+        var sents = splitSentences(lines[0]);
+        lines = [];
+        for (var i = 0; i < sents.length; i += 3) lines.push(sents.slice(i, i + 3).join(" "));
+      }
+
+      var blocks = lines.map(function (l) {
+        return classifyTextBlock(l, { linkRatio: 0, isDialogue: /^[-–—]\s+\S/.test(l.trim()) }, found.title || pageTitle);
+      }).filter(Boolean);
+      var clustered = clusterMainArticleBlocks(blocks);
+      if (!clustered.paragraphs.length) return null;
+      return { title: found.title || pageTitle, paragraphs: clustered.paragraphs, score: clustered.score };
+    }
+
+    function parseHtmlWithProfile(html, profile) {
+      var doc = new DOMParser().parseFromString(html, "text/html");
+      var title = extractPageTitle(doc, profile);
+      var embedded = extractEmbeddedArticle(doc, title);
+
+      var clone = cleanDomClone(doc, profile);
+      var profileRes = { paragraphs: [], score: 0, debugClusters: null };
+      var semanticRes = { paragraphs: [], score: 0, debugClusters: null };
+
+      if (clone) {
+        var profileRoots = selectNonNestedRoots(clone, profile.contentSelectors);
+        if (profileRoots.length) {
+          profileRes = clusterMainArticleBlocks(tokenizeElementsToBlocks(profileRoots, title));
+        }
+
+        var semanticRoot = clone.querySelector("article") || clone.querySelector("main") || clone;
+        semanticRes = clusterMainArticleBlocks(tokenizeElementsToBlocks([semanticRoot], title));
+      }
+
+      // DOM 후보 선택: 프로파일 범위가 전체 DOM 점수의 92% 이상이면 깔끔한 프로파일 범위 우선
+      var bestDom = (profileRes.score > 0 && profileRes.score >= semanticRes.score * 0.92)
+        ? { res: profileRes, label: "프로파일 DOM (" + profile.name + ")" }
+        : { res: semanticRes, label: "전체 DOM 클러스터" };
+
+      // JSON-LD는 DOM보다 동등 이상(95%+)일 때만 채택 (짧은 2문단 티저 과대평가 방지)
+      var winner = bestDom.res;
+      var methodLabel = bestDom.label;
+      if (embedded && (winner.score === 0 || embedded.score >= winner.score * 0.95)) {
+        winner = embedded;
+        methodLabel = "원본 JSON-LD (" + profile.name + ")";
+      }
+
+      return {
+        title: (winner.title || title),
+        paragraphs: winner.paragraphs,
+        score: winner.score,
+        methodLabel: methodLabel,
+        _debug: IS_DEBUG ? {
+          profile: profile.name,
+          htmlLen: html.length,
+          emb: embedded ? { paras: embedded.paragraphs.length, score: embedded.score } : null,
+          profileDom: { paras: profileRes.paragraphs.length, score: profileRes.score },
+          semanticDom: { paras: semanticRes.paragraphs.length, score: semanticRes.score },
+          picked: methodLabel,
+          clusters: winner.debugClusters || null
+        } : null
+      };
+    }
+
+    // --- 마크다운 토크나이저 (Jina 2순위 폴백 전용) ---
     function tokenizeMarkdownBlocks(raw, title) {
       var lines = String(raw || "").split(/\n+/);
       var blocks = [];
@@ -1085,7 +1537,6 @@
         }
 
         var linkRatio = linkedVisibleChars / Math.max(1, plain.length);
-
         if (isBulletList) {
           var bulletPlain = plain.replace(/^[*+•]\s+/, "").trim();
           if (linkRatio >= 0.35 || (!hasProseEnding(bulletPlain) && bulletPlain.length < 70)) {
@@ -1097,348 +1548,14 @@
 
         var isDialogue = isDashLine && linkRatio < 0.2 && !HARD_BOUNDARY_RX.test(foldNoiseText(plain.replace(/^[-–—]\s+/, "")));
         var blk = classifyTextBlock(plain, {
-          linkRatio: linkRatio,
-          isHeading: isHeading,
-          isDialogue: isDialogue
+          linkRatio: linkRatio, isHeading: isHeading, isDialogue: isDialogue
         }, title);
         if (blk) blocks.push(blk);
       }
-
       return blocks;
-    }
-
-    // 2-B. HTML DOM -> 통합 블록 배열
-    function getTextLinkRatio(el, textLength) {
-      var linkedLength = 0;
-      el.querySelectorAll("a").forEach(function (a) {
-        linkedLength += (a.textContent || "").replace(/\s+/g, " ").trim().length;
-      });
-      return textLength ? linkedLength / textLength : 0;
-    }
-
-    function tokenizeDomBlocks(doc, title) {
-      var clone = doc.body ? doc.body.cloneNode(true) : null;
-      if (!clone) return [];
-
-      var removeSelectors = [
-        "script", "style", "noscript", "iframe", "svg", "video", "audio",
-        "nav", "footer", "aside", "form", "button", "input", "select", "textarea",
-        "[role='dialog']", "[role='navigation']", "#didomi-host", "#onetrust-consent-sdk",
-        "#cmpbox", "#cmpwrapper", "[class*='consentmanager']", ".jw-controls", ".vjs-control-bar",
-        "[class*='cookie']", "[id*='cookie']", "[class*='comment']", "[id*='comment']",
-        "[class*='sidebar']", "[class*='outbrain']", "[class*='taboola']"
-      ];
-      clone.querySelectorAll(removeSelectors.join(",")).forEach(function (el) {
-        if (el.matches("main, article, [itemprop='articleBody']")) return;
-        if (el.querySelector("[itemprop='articleBody']")) return;
-        el.remove();
-      });
-
-      var root = clone.querySelector("[itemprop='articleBody']") ||
-                 clone.querySelector("article") ||
-                 clone.querySelector("main") ||
-                 clone;
-
-      var blocks = [];
-      var nodes = root.querySelectorAll("h1, h2, h3, h4, p, blockquote, li, figure");
-      nodes.forEach(function (el) {
-        var tag = el.tagName;
-        if (tag === "FIGURE") {
-          blocks.push({ text: "", kind: "media", score: 0 });
-          return;
-        }
-        if (tag === "P" && el.querySelector("p")) return;
-        if (tag === "LI" && el.querySelector("p")) return;
-
-        var txt = (el.textContent || "").replace(/\s+/g, " ").trim();
-        if (!txt) return;
-
-        var linkRatio = getTextLinkRatio(el, txt.length);
-        var isHeading = /^H[1-4]$/.test(tag);
-        var isDialogue = /^[-–—]\s+\S/.test(txt) && linkRatio < 0.2;
-        var blk = classifyTextBlock(txt, {
-          linkRatio: linkRatio,
-          isHeading: isHeading,
-          isDialogue: isDialogue
-        }, title);
-        if (blk) blocks.push(blk);
-      });
-
-      return blocks;
-    }
-
-    // 3. 연속 본문 밀도 클러스터링 엔진
-    function clusterMainArticleBlocks(blocks, title) {
-      var titleIdx = -1;
-      for (var t = 0; t < blocks.length && t < Math.max(25, Math.floor(blocks.length * 0.45)); t++) {
-        if (blocks[t].kind === "title_anchor") {
-          titleIdx = t;
-          break;
-        }
-      }
-
-      var clusters = [];
-      var cur = null;
-      var gapCount = 0;
-      var noiseStreak = 0;
-      var sealedAfterMain = false;
-
-      function closeCurrent() {
-        if (cur && cur.proseCount > 0) {
-          clusters.push(cur);
-        }
-        cur = null;
-        gapCount = 0;
-        noiseStreak = 0;
-      }
-
-      function hasStrongClusterAlready() {
-        if (cur && cur.chars >= 200) return true;
-        return clusters.some(function (c) { return c.chars >= 200; });
-      }
-
-      for (var i = 0; i < blocks.length; i++) {
-        var b = blocks[i];
-
-        if (b.kind === "boundary") {
-          if (hasStrongClusterAlready()) {
-            closeCurrent();
-            sealedAfterMain = true;
-          } else {
-            closeCurrent();
-          }
-          continue;
-        }
-
-        if (b.kind === "prose") {
-          if (!cur) {
-            cur = {
-              blocks: [],
-              startIdx: i,
-              endIdx: i,
-              proseCount: 0,
-              chars: 0,
-              afterBoundary: sealedAfterMain,
-              beforeTitle: titleIdx !== -1 && i < titleIdx
-            };
-          }
-          cur.blocks.push(b);
-          cur.endIdx = i;
-          cur.proseCount++;
-          cur.chars += b.text.length;
-          gapCount = 0;
-          noiseStreak = 0;
-          continue;
-        }
-
-        if (b.kind === "dialogue" || b.kind === "short_prose") {
-          if (cur) {
-            cur.blocks.push(b);
-            cur.endIdx = i;
-            cur.chars += b.text.length;
-            gapCount = 0;
-            noiseStreak = 0;
-          }
-          continue;
-        }
-
-        if (b.kind === "media" || b.kind === "ad_bridge" || b.kind === "caption" ||
-            b.kind === "subheading" || b.kind === "divider" || b.kind === "title_anchor") {
-          if (cur) {
-            gapCount++;
-            if (gapCount > 10) closeCurrent();
-          }
-          continue;
-        }
-
-        if (cur) {
-          noiseStreak++;
-          gapCount++;
-          if (noiseStreak >= 3 || gapCount > 10) closeCurrent();
-        }
-      }
-      closeCurrent();
-
-      if (!clusters.length) {
-        return { paragraphs: [], score: 0, debugClusters: [] };
-      }
-
-      clusters.forEach(function (c) {
-        c.weight = c.chars + c.proseCount * 45 - (c.beforeTitle ? 1500 : 0) - (c.afterBoundary ? 5000 : 0);
-      });
-
-      var bestIdx = 0;
-      for (var k = 1; k < clusters.length; k++) {
-        if (clusters[k].weight > clusters[bestIdx].weight) bestIdx = k;
-      }
-
-      var merged = [clusters[bestIdx]];
-      var lastEnd = clusters[bestIdx].endIdx;
-
-      for (var next = bestIdx + 1; next < clusters.length; next++) {
-        var cand = clusters[next];
-        if (cand.afterBoundary) break;
-        var hasBoundaryInGap = false;
-        var boilerplateInGap = 0;
-        for (var g = lastEnd + 1; g < cand.startIdx; g++) {
-          if (blocks[g].kind === "boundary") hasBoundaryInGap = true;
-          if (blocks[g].kind === "noise" && blocks[g].reason === "boilerplate") boilerplateInGap++;
-        }
-        var gapLen = cand.startIdx - lastEnd - 1;
-        if (!hasBoundaryInGap && boilerplateInGap < 2 && gapLen <= 18 && (cand.proseCount >= 2 || cand.chars >= 160)) {
-          merged.push(cand);
-          lastEnd = cand.endIdx;
-        } else {
-          break;
-        }
-      }
-
-      var seen = {};
-      var paras = [];
-      merged.forEach(function (c) {
-        c.blocks.forEach(function (b) {
-          var key = foldNoiseText(b.text);
-          if (!key || seen[key]) return;
-          seen[key] = true;
-          paras.push(b.text);
-        });
-      });
-
-      var totalChars = paras.reduce(function (s, p) { return s + p.length; }, 0);
-      var finalScore = totalChars + paras.length * 40;
-      return {
-        paragraphs: hasCredibleArticleBody(paras) ? paras : [],
-        score: hasCredibleArticleBody(paras) ? finalScore : 0,
-        debugClusters: IS_DEBUG ? clusters.map(function (c, idx) {
-          return {
-            idx: idx,
-            start: c.startIdx,
-            end: c.endIdx,
-            prose: c.proseCount,
-            blocks: c.blocks.length,
-            chars: c.chars,
-            weight: c.weight,
-            afterBoundary: c.afterBoundary,
-            selected: merged.indexOf(c) !== -1
-          };
-        }) : null
-      };
-    }
-
-    function hasCredibleArticleBody(paragraphs) {
-      var credible = (paragraphs || []).filter(function (p) {
-        var t = String(p || "").trim();
-        return t.length >= 60 && /[.!?…:]/.test(t) && t.split(/\s+/).length >= 8;
-      });
-      if (credible.length >= 2) return true;
-      return credible.some(function (p) { return p.length >= 100; });
-    }
-
-    // JSON-LD / __NEXT_DATA__ 내장 기사 우선 감지 (HTML 경로 보조)
-    function extractEmbeddedArticle(doc) {
-      var found = null;
-      var h1 = doc.querySelector("article h1, main h1, h1");
-      var og = doc.querySelector('meta[property="og:title"]');
-      var pageTitle = (h1 && h1.textContent.replace(/\s+/g, " ").trim()) ||
-                      (og && og.getAttribute("content")) || (doc.title || "").trim();
-
-      function inspectObj(obj, depth) {
-        if (!obj || typeof obj !== "object" || depth > 8) return;
-        if (Array.isArray(obj)) {
-          obj.forEach(function (item) { inspectObj(item, depth + 1); });
-          return;
-        }
-        if (obj["@graph"]) inspectObj(obj["@graph"], depth + 1);
-
-        var types = Array.isArray(obj["@type"]) ? obj["@type"] : [obj["@type"]];
-        var isArticle = types.some(function (tp) {
-          return typeof tp === "string" && /Article|BlogPosting|NewsArticle/i.test(tp);
-        });
-
-        if (isArticle && typeof obj.articleBody === "string" && obj.articleBody.trim().length >= 80) {
-          var body = obj.articleBody.trim();
-          var headline = obj.headline ? decodeHtmlEntities(String(obj.headline)).trim() : pageTitle;
-          var headlineMatchesPage = !pageTitle || !obj.headline || isDuplicateTitle(headline, pageTitle);
-          if (headlineMatchesPage && (!found || body.length > found.body.length)) {
-            found = { title: headline, body: body };
-          }
-        }
-
-        Object.keys(obj).forEach(function (k) {
-          if (k !== "@context" && typeof obj[k] === "object") inspectObj(obj[k], depth + 1);
-        });
-      }
-
-      doc.querySelectorAll('script[type="application/ld+json"], script#__NEXT_DATA__').forEach(function (s) {
-        try { inspectObj(JSON.parse(s.textContent), 0); } catch (e) {}
-      });
-
-      if (!found) return null;
-      var holder = document.createElement("div");
-      if (/<[a-z][\s\S]*>/i.test(found.body)) holder.innerHTML = found.body;
-      else holder.textContent = found.body;
-
-      var rawBlocks = Array.from(holder.querySelectorAll("p, blockquote"));
-      var lines = rawBlocks.length
-        ? rawBlocks.map(function (el) { return el.textContent || ""; })
-        : holder.textContent.split(/\n+/);
-
-      if (lines.length === 1 && lines[0].length > 420) {
-        var sents = splitSentences(lines[0]);
-        lines = [];
-        for (var i = 0; i < sents.length; i += 3) lines.push(sents.slice(i, i + 3).join(" "));
-      }
-
-      var blocks = lines.map(function (l) {
-        return classifyTextBlock(l, { linkRatio: 0, isDialogue: /^[-–—]\s+\S/.test(l.trim()) }, found.title || pageTitle);
-      }).filter(Boolean);
-      var clustered = clusterMainArticleBlocks(blocks, found.title || pageTitle);
-      if (!clustered.paragraphs.length) return null;
-      return {
-        title: found.title || pageTitle,
-        paragraphs: clustered.paragraphs,
-        score: clustered.score + 250
-      };
-    }
-
-    function parseHtmlToArticle(html) {
-      var doc = new DOMParser().parseFromString(html, "text/html");
-      var h1 = doc.querySelector("article h1, main h1, h1");
-      var og = doc.querySelector('meta[property="og:title"]');
-      var title = (h1 && h1.textContent.replace(/\s+/g, " ").trim()) ||
-                  (og && og.getAttribute("content")) || (doc.title || "").trim();
-
-      var embedded = extractEmbeddedArticle(doc);
-      var domBlocks = tokenizeDomBlocks(doc, title);
-      var domClustered = clusterMainArticleBlocks(domBlocks, title);
-
-      var debugInfo = IS_DEBUG ? {
-        htmlLen: html.length,
-        embParas: embedded ? embedded.paragraphs.length : 0,
-        domBlocks: domBlocks.length,
-        domClusters: domClustered.debugClusters
-      } : null;
-
-      if (embedded && (domClustered.score === 0 || embedded.score >= domClustered.score * 0.75)) {
-        return {
-          title: embedded.title || title,
-          paragraphs: embedded.paragraphs,
-          score: embedded.score,
-          methodLabel: "원본 데이터 클러스터",
-          _debug: debugInfo
-        };
-      }
-      return {
-        title: title,
-        paragraphs: domClustered.paragraphs,
-        score: domClustered.score,
-        methodLabel: "HTML 클러스터",
-        _debug: debugInfo
-      };
     }
 
     function parseJinaMarkdown(raw) {
-      var rawTotalLen = (raw || "").length;
       var title = "";
       var m = raw.match(/^Title:\s*(.+)$/m);
       if (m) title = m[1].trim();
@@ -1446,170 +1563,124 @@
       var content = idx !== -1 ? raw.slice(idx + 17) : raw;
 
       var blocks = tokenizeMarkdownBlocks(content, title);
-      var clustered = clusterMainArticleBlocks(blocks, title);
-
-      var tailPreview = "";
-      if (IS_DEBUG) {
-        if (clustered.paragraphs.length) {
-          var key = clustered.paragraphs[clustered.paragraphs.length - 1].slice(0, 25);
-          var pos = content.indexOf(key);
-          tailPreview = pos !== -1 ? content.slice(pos, pos + 700) : content.slice(0, 700);
-        } else {
-          tailPreview = content.slice(0, 700);
-        }
-      }
+      var clustered = clusterMainArticleBlocks(blocks);
 
       return {
         title: title,
         paragraphs: clustered.paragraphs,
         score: clustered.score,
-        methodLabel: "리더 클러스터",
+        methodLabel: "Jina 마크다운 클러스터",
         _debug: IS_DEBUG ? {
-          rawTotalLen: rawTotalLen,
           mdLen: content.length,
           totalBlocks: blocks.length,
-          clusters: clustered.debugClusters,
-          tailPreview: tailPreview
+          clusters: clustered.debugClusters
         } : null
       };
     }
 
-    // 4. 경량 4-경로 병렬 수집기 (상시 401/429 프록시 제외)
-    async function runSingleSource(src) {
+    // --- [Layer 1] RawFetcher: Worker 1순위 + Jina 2순위 폴백 ---
+    async function fetchViaWorker(url, profile) {
       var t0 = Date.now();
+      var endpoint = WORKER_PROXY_BASE + "/?url=" + encodeURIComponent(url);
       try {
-        var res = await fetchWithTimeout(src.url, {}, src.timeout);
+        var res = await fetchWithTimeout(endpoint, {}, WORKER_HTML_TIMEOUT_MS);
+        var raw = await res.text();
+        var elapsedMs = Date.now() - t0;
+
         if (!res.ok) {
-          return { ok: false, name: src.name, reason: "HTTP " + res.status, elapsedMs: Date.now() - t0 };
+          debugLog("RawFetcher Worker", { ok: false, status: res.status, elapsedMs: elapsedMs, rawLen: raw.length });
+          return { ok: false, source: "Worker", reason: "HTTP " + res.status };
         }
-        var raw = "";
-        if (src.kind === "html-json") {
-          var jsonObj = await res.json();
-          raw = jsonObj && jsonObj.contents ? jsonObj.contents : "";
-        } else {
-          raw = await res.text();
-        }
-        if (!raw || raw.length < 300) {
-          return { ok: false, name: src.name, reason: "빈응답", rawLen: raw.length, elapsedMs: Date.now() - t0 };
-        }
-        if (isBlockPage(raw)) {
-          return { ok: false, name: src.name, reason: "보안차단", rawLen: raw.length, elapsedMs: Date.now() - t0 };
+        if (!raw || raw.length < 400 || isBlockPage(raw)) {
+          debugLog("RawFetcher Worker", { ok: false, reason: "차단/빈응답", elapsedMs: elapsedMs, rawLen: raw.length });
+          return { ok: false, source: "Worker", reason: "차단/빈응답" };
         }
 
-        var parsed = src.kind === "jina" ? parseJinaMarkdown(raw) : parseHtmlToArticle(raw);
+        var parsed = parseHtmlWithProfile(raw, profile);
+        debugLog("RawFetcher Worker", {
+          ok: parsed.paragraphs.length > 0,
+          status: res.status,
+          elapsedMs: elapsedMs,
+          rawLen: raw.length,
+          paras: parsed.paragraphs.length,
+          score: parsed.score,
+          detail: parsed._debug
+        });
+
         if (!parsed.paragraphs.length) {
-          return {
-            ok: false, name: src.name, reason: "본문없음",
-            rawLen: raw.length, debugInfo: parsed._debug, elapsedMs: Date.now() - t0
-          };
+          return { ok: false, source: "Worker", reason: "HTML 본문 미감지" };
         }
         return {
           ok: true,
-          name: src.name,
-          kind: src.kind,
+          source: "Worker",
           title: parsed.title,
           paragraphs: parsed.paragraphs,
           score: parsed.score,
-          methodLabel: parsed.methodLabel + " (" + src.name + ")",
-          rawLen: raw.length,
-          debugInfo: parsed._debug,
-          elapsedMs: Date.now() - t0
+          methodLabel: "Worker · " + parsed.methodLabel
         };
       } catch (e) {
         var reason = (e && e.name === "AbortError") ? "시간초과" : "연결실패";
-        return { ok: false, name: src.name, reason: reason, elapsedMs: Date.now() - t0 };
+        debugLog("RawFetcher Worker", { ok: false, reason: reason, elapsedMs: Date.now() - t0 });
+        return { ok: false, source: "Worker", reason: reason };
       }
     }
 
-    function fetchArticleSources(url, onlyNames, customTimeoutMs) {
-      var allSources = [
-        { name: "Jina", kind: "jina", url: "https://r.jina.ai/" + url, timeout: customTimeoutMs || PROXY_JINA_TIMEOUT_MS },
-        { name: "AllOrigins", kind: "html", url: "https://api.allorigins.win/raw?url=" + encodeURIComponent(url), timeout: customTimeoutMs || PROXY_HTML_TIMEOUT_MS },
-        { name: "AllOriginsJSON", kind: "html-json", url: "https://api.allorigins.win/get?url=" + encodeURIComponent(url), timeout: customTimeoutMs || PROXY_HTML_TIMEOUT_MS },
-        { name: "CodeTabs", kind: "html", url: "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(url), timeout: customTimeoutMs || PROXY_HTML_TIMEOUT_MS }
-      ];
-      var sources = onlyNames ? allSources.filter(function (s) { return onlyNames.indexOf(s.name) !== -1; }) : allSources;
-      if (!sources.length) return Promise.resolve({ winner: null, logs: [] });
+    async function fetchViaJina(url) {
+      var t0 = Date.now();
+      try {
+        var res = await fetchWithTimeout("https://r.jina.ai/" + url, {}, JINA_FALLBACK_TIMEOUT_MS);
+        var raw = await res.text();
+        var elapsedMs = Date.now() - t0;
 
-      return new Promise(function (resolve) {
-        var raceStart = Date.now();
-        var settled = 0;
-        var finished = false;
-        var logs = [];
-        var bestHtml = null;
-        var bestJina = null;
-        var graceTimer = null;
-
-        function pickWinner() {
-          if (bestHtml && bestJina) {
-            return bestHtml.score >= bestJina.score * 0.92 ? bestHtml : bestJina;
-          }
-          return bestHtml || bestJina;
+        if (!res.ok || !raw || raw.length < 300 || isBlockPage(raw)) {
+          debugLog("RawFetcher Jina", { ok: false, status: res.status, elapsedMs: elapsedMs, rawLen: raw.length });
+          return { ok: false, source: "Jina", reason: res.ok ? "차단/빈응답" : ("HTTP " + res.status) };
         }
 
-        function finalize(trigger) {
-          if (finished) return;
-          finished = true;
-          if (graceTimer) clearTimeout(graceTimer);
-          var winner = pickWinner();
-          debugLog("fetchArticleSources finalize", {
-            trigger: trigger,
-            elapsedMs: Date.now() - raceStart,
-            winner: winner ? winner.name : null,
-            score: winner ? winner.score : 0,
-            paragraphs: winner ? winner.paragraphs.length : 0
-          });
-          resolve({ winner: winner, logs: logs });
-        }
-
-        sources.forEach(function (src) {
-          runSingleSource(src).then(function (res) {
-            debugLog("source result", {
-              name: res.name,
-              ok: res.ok,
-              late: finished,
-              reason: res.reason || "OK",
-              elapsedMs: res.elapsedMs,
-              rawLen: res.rawLen || 0,
-              score: res.score || 0,
-              paragraphs: res.paragraphs ? res.paragraphs.length : 0,
-              debugInfo: res.debugInfo || null
-            });
-            if (finished) return;
-            settled++;
-            logs.push(res);
-
-            if (res.ok && res.paragraphs.length) {
-              if (src.kind === "jina") {
-                if (!bestJina || res.score > bestJina.score) bestJina = res;
-              } else {
-                if (!bestHtml || res.score > bestHtml.score) bestHtml = res;
-              }
-              var curBest = pickWinner();
-              if (curBest && curBest.score >= EXTRACT_STRONG_SCORE &&
-                  curBest.paragraphs.length >= EXTRACT_MIN_PARAGRAPHS && !graceTimer) {
-                graceTimer = setTimeout(function () { finalize("grace_timer"); }, EXTRACT_GRACE_DELAY_MS);
-              }
-            }
-            if (settled >= sources.length) finalize("all_settled");
-          });
+        var parsed = parseJinaMarkdown(raw);
+        debugLog("RawFetcher Jina", {
+          ok: parsed.paragraphs.length > 0,
+          elapsedMs: elapsedMs,
+          rawLen: raw.length,
+          paras: parsed.paragraphs.length,
+          score: parsed.score,
+          detail: parsed._debug
         });
-      });
+
+        if (!parsed.paragraphs.length) {
+          return { ok: false, source: "Jina", reason: "본문없음" };
+        }
+        return {
+          ok: true,
+          source: "Jina",
+          title: parsed.title,
+          paragraphs: parsed.paragraphs,
+          score: parsed.score,
+          methodLabel: parsed.methodLabel
+        };
+      } catch (e) {
+        var reason = (e && e.name === "AbortError") ? "시간초과" : "연결실패";
+        debugLog("RawFetcher Jina", { ok: false, reason: reason, elapsedMs: Date.now() - t0 });
+        return { ok: false, source: "Jina", reason: reason };
+      }
     }
 
-    async function cleanParagraphsWithGemini(title, paragraphs, apiKey) {
-      if (!apiKey || paragraphs.length < 2) return paragraphs;
+    // --- [Layer 4] AiQualityGate (API 키 존재 시 사후 검수) ---
+    async function reviewWithAiQualityGate(title, paragraphs, apiKey) {
+      if (!apiKey || paragraphs.length < 2) {
+        debugLog("AiQualityGate", { skipped: true, reason: apiKey ? "too_short" : "no_api_key" });
+        return { paragraphs: paragraphs, reviewed: false };
+      }
 
       var numbered = paragraphs.map(function (p, i) {
         return "[" + i + "] " + p.slice(0, 320);
       }).join("\n");
 
       var prompt =
-        "Below are numbered text blocks extracted from a Croatian/Bosnian news webpage.\n" +
+        "Review these numbered paragraphs already extracted from a Croatian/Bosnian news article.\n" +
         "Article title: " + (title || "(none)") + "\n\n" +
-        "Return ONLY the indices (keep_indices) of blocks that belong to the ACTUAL news article body.\n" +
-        "EXCLUDE cookie dialogs, video controls, ad notices, copyright notices, app promos, photo captions, comments, navigation menus, and unrelated promoted articles.\n" +
-        "KEEP all editorial paragraphs and quoted dialogue belonging to this article.\n\n" +
+        "Return ONLY keep_indices for genuine article body paragraphs (including dialogue/quotes).\n" +
+        "Remove ONLY clear leftover noise (ads, cookie notices, comments, photo credits, unrelated promoted stories).\n\n" +
         numbered;
 
       var endpoint = GEMINI_FLASH_ENDPOINT_BASE + "?key=" + encodeURIComponent(apiKey);
@@ -1632,58 +1703,48 @@
         })
       }, 9000);
 
-      if (!res.ok) return paragraphs;
+      if (!res.ok) return { paragraphs: paragraphs, reviewed: false };
       var data = await res.json();
       var parsed = JSON.parse(data.candidates[0].content.parts[0].text);
       var idxList = Array.isArray(parsed.keep_indices) ? parsed.keep_indices : [];
 
       var seenIdx = {};
-      var cleaned = [];
+      var kept = [];
       idxList.forEach(function (idx) {
         if (typeof idx === "number" && idx >= 0 && idx < paragraphs.length && !seenIdx[idx]) {
           seenIdx[idx] = true;
-          cleaned.push(paragraphs[idx]);
+          kept.push(paragraphs[idx]);
         }
       });
 
       var minimumKeep = Math.max(2, Math.ceil(paragraphs.length * 0.4));
-      return cleaned.length >= minimumKeep ? cleaned : paragraphs;
+      if (kept.length >= minimumKeep && hasCredibleArticleBody(kept)) {
+        debugLog("AiQualityGate", { reviewed: true, before: paragraphs.length, after: kept.length });
+        return { paragraphs: kept, reviewed: true };
+      }
+      return { paragraphs: paragraphs, reviewed: false };
     }
 
+    // --- 파이프라인 오케스트레이터 ---
     async function extractSmartArticle(url) {
       var startedAt = Date.now();
-      $("statusMsg").textContent = "📰 기사 본문 클러스터를 분석하는 중...";
-      var slowTimer = setTimeout(function () {
-        $("statusMsg").textContent = "⏳ 기사 페이지가 무거워 본문 로딩을 조금 더 기다리는 중...";
-      }, 7000);
+      var profile = getSiteProfile(url);
+      var logs = [];
 
-      var raced, winner, allLogs;
-      try {
-        raced = await fetchArticleSources(url);
-        winner = raced.winner;
-        allLogs = raced.logs.slice();
+      $("statusMsg").textContent = "⚡ 전용 프록시로 기사 원본을 불러오는 중...";
+      var winner = await fetchViaWorker(url, profile);
+      logs.push(winner);
 
-        if (!winner) {
-          clearTimeout(slowTimer);
-          $("statusMsg").textContent = "🔄 응답이 지연되어 리더 엔진(Jina)으로 한 번 더 시도 중...";
-          var retryRaced = await fetchArticleSources(url, ["Jina"], PROXY_JINA_RETRY_TIMEOUT_MS);
-          retryRaced.logs.forEach(function (x) {
-            x.retry = true;
-            allLogs.push(x);
-          });
-          if (retryRaced.winner) {
-            winner = retryRaced.winner;
-            winner.methodLabel += " + 재시도";
-          }
-        }
-      } finally {
-        clearTimeout(slowTimer);
+      // Worker 실패 또는 JS 전용 페이지(본문 0개)일 때만 Jina 2순위 폴백 실행
+      if (!winner.ok) {
+        $("statusMsg").textContent = "🔄 원문 직접 수집이 제한되어 리더 엔진(Jina)으로 전환 중...";
+        var jinaRes = await fetchViaJina(url);
+        logs.push(jinaRes);
+        if (jinaRes.ok) winner = jinaRes;
       }
 
-      if (!winner) {
-        var diag = allLogs.map(function (x) {
-          return x.name + (x.retry ? "(재시도)" : "") + "(" + (x.reason || "실패") + ")";
-        }).join(", ");
+      if (!winner.ok) {
+        var diag = logs.map(function (x) { return x.source + "(" + (x.reason || "실패") + ")"; }).join(", ");
         throw new Error("기사 본문을 자동 추출하지 못했습니다. [진단: " + diag + "] — 기사 본문을 복사해 [글 직접 입력] 탭을 이용해 주세요.");
       }
 
@@ -1694,19 +1755,20 @@
       var apiKey = getApiKey();
       if (apiKey && paragraphs.length >= 2) {
         try {
-          $("statusMsg").textContent = "✨ Gemini AI가 본문 클러스터를 최종 확인 중...";
-          var cleaned = await cleanParagraphsWithGemini(title, paragraphs, apiKey);
-          if (cleaned !== paragraphs && hasCredibleArticleBody(cleaned)) {
-            paragraphs = cleaned;
-            methodLabel += " + AI 정제";
+          $("statusMsg").textContent = "✨ AI가 추출 본문에서 남은 광고·배너 여부를 검수 중...";
+          var qa = await reviewWithAiQualityGate(title, paragraphs, apiKey);
+          if (qa.reviewed) {
+            paragraphs = qa.paragraphs;
+            methodLabel += " + AI 검수";
           }
         } catch (e) {
-          // AI 정제 실패 시 클러스터 추출 결과 유지
+          // AI 검수 실패 시 클러스터 추출 결과 유지
         }
       }
 
       var charCount = paragraphs.reduce(function (sum, p) { return sum + p.length; }, 0);
       debugLog("extractSmartArticle done", {
+        profile: profile.name,
         route: methodLabel,
         elapsedMs: Date.now() - startedAt,
         paragraphs: paragraphs.length,
