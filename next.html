@@ -1819,16 +1819,7 @@ async function extractSmartArticle(url) {
       });
     }
 
-    function init() {
-      initApiPanel();
-      initInputTabs();
-      initEditor();
-
-      $("playAllBtn").addEventListener("click", function () {
-        if (isPlayingAll) { stopAllAudio(); return; }
-        startPlayAll();
-      });
-      $("stopAllBtn").addEventListener("click", stopAllAudio);
+    function initReader() {
       $("toggleEnBtn").addEventListener("click", function () {
         fullEnVisible = !fullEnVisible;
         $("toggleEnBtn").classList.toggle("active", fullEnVisible);
@@ -1846,6 +1837,25 @@ async function extractSmartArticle(url) {
       });
 
       $("closeSheetBtn").addEventListener("click", closeSheet);
+
+      $("readerContent").addEventListener("click", function (e) {
+        var w = e.target.closest(".word");
+        if (w) onWordClick(w);
+      });
+    }
+
+    function init() {
+      initApiPanel();
+      initInputTabs();
+      initEditor();
+      initReader();
+
+      $("playAllBtn").addEventListener("click", function () {
+        if (isPlayingAll) { stopAllAudio(); return; }
+        startPlayAll();
+      });
+      $("stopAllBtn").addEventListener("click", stopAllAudio);
+
       $("speakWordBtn").addEventListener("click", function () {
         if (selectedWord) speakSingleItem(selectedWord, $("speakWordBtn"), "🔊 단어");
       });
@@ -1857,10 +1867,6 @@ async function extractSmartArticle(url) {
       $("rateSlider").addEventListener("input", function (e) {
         $("rateVal").textContent = e.target.value + "x";
         try { getSharedAudio().playbackRate = parseFloat(e.target.value) || 1.0; } catch (err) {}
-      });
-      $("readerContent").addEventListener("click", function (e) {
-        var w = e.target.closest(".word");
-        if (w) onWordClick(w);
       });
 
       var b = $("jsBadge");
