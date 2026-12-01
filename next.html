@@ -1726,7 +1726,7 @@ async function extractSmartArticle(url) {
     function closeSheet() { $("inspector").classList.remove("mobile-open"); document.body.classList.remove("sheet-open"); }
 
     // ===== 초기화·이벤트 =====
-    function init() {
+    function initApiPanel() {
       var saved = safeGet(STORAGE_KEY, memKey);
       if (saved) $("apiKeyInput").value = saved;
       updateApiBtn();
@@ -1756,6 +1756,10 @@ async function extractSmartArticle(url) {
         $("apiKeyInput").value = ""; wordCache = {}; sentCache = {}; updateApiBtn();
         $("statusMsg").textContent = "API 키가 삭제되었습니다.";
       });
+    }
+
+    function init() {
+      initApiPanel();
 
       $("tabUrlBtn").addEventListener("click", function () {
         $("tabUrlBtn").classList.add("active"); $("tabTextBtn").classList.remove("active");
