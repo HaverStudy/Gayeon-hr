@@ -287,6 +287,25 @@
       try { localStorage.removeItem(k); } catch (e) {}
     }
 
+    function splitSentences(p) {
+      var safe = p
+        .replace(/(\d+)\.(?=\s*[a-zčćđšž\d])/g, "$1§DOT§")
+        .replace(/\b(dr|mr|prof|npr|itd|tzv|g|god|st|ul|br|sl|str|tj|sv)\./gi, "$1§DOT§");
+      var parts = safe.match(/[^.!?]+(?:[.!?]+["”»)]*|$)/g) || [safe];
+      return parts.map(function (s) { return s.replace(/§DOT§/g, ".").trim(); }).filter(Boolean);
+    }
+
+    function foldNoiseText(value) {
+      return String(value || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d")
+        .toLowerCase()
+        .replace(/[’‘]/g, "'")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
     function getApiKey() { return $("apiKeyInput").value.trim() || safeGet(STORAGE_KEY, memKey); }
 
     function updateApiBtn() {
@@ -786,14 +805,6 @@
     // 6-경로 병렬 레이스 + 본문 검증 스마트 뉴스 추출 엔진
     // =========================================================
     // ===== 기사 추출 =====
-    function splitSentences(p) {
-      var safe = p
-        .replace(/(\d+)\.(?=\s*[a-zčćđšž\d])/g, "$1§DOT§")
-        .replace(/\b(dr|mr|prof|npr|itd|tzv|g|god|st|ul|br|sl|str|tj|sv)\./gi, "$1§DOT§");
-      var parts = safe.match(/[^.!?]+(?:[.!?]+["”»)]*|$)/g) || [safe];
-      return parts.map(function (s) { return s.replace(/§DOT§/g, ".").trim(); }).filter(Boolean);
-    }
-
     function normalizeForCompare(str) {
       return String(str || "")
         .toLowerCase()
@@ -854,17 +865,6 @@
       "odaberi temu koju zelis pratiti", "net i voyo",
       "prijavite se na net.hr", "najbolje filmove na voyo", "ususkaj se uz najbolje filmove"
     ];
-
-    function foldNoiseText(value) {
-      return String(value || "")
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/đ/g, "d")
-        .toLowerCase()
-        .replace(/[’‘]/g, "'")
-        .replace(/\s+/g, " ")
-        .trim();
-    }
 
     function hasSentenceEnding(text) {
       return /[.!?…][\s"'»”’\])}]*$/.test(String(text || "").trim());
