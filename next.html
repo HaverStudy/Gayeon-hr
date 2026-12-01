@@ -1661,7 +1661,7 @@ async function extractSmartArticle(url) {
       return JSON.parse(data.candidates[0].content.parts[0].text);
     }
 
-    // 단어 클릭 시: 전체 듣기를 절대 멈추지 않고 무음으로 뜻·해석만 즉시 표시
+    // 단어 클릭 시 전체 듣기 유지한 채 뜻·문장 번역 표시
     async function onWordClick(wordEl) {
       document.querySelectorAll(".word.selected").forEach(function (el) { el.classList.remove("selected"); });
       document.querySelectorAll(".sentence.selected").forEach(function (el) { el.classList.remove("selected"); });
