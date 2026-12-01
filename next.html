@@ -1844,12 +1844,7 @@ async function extractSmartArticle(url) {
       });
     }
 
-    function init() {
-      initApiPanel();
-      initInputTabs();
-      initEditor();
-      initReader();
-
+    function initAudioControls() {
       $("playAllBtn").addEventListener("click", function () {
         if (isPlayingAll) { stopAllAudio(); return; }
         startPlayAll();
@@ -1868,6 +1863,14 @@ async function extractSmartArticle(url) {
         $("rateVal").textContent = e.target.value + "x";
         try { getSharedAudio().playbackRate = parseFloat(e.target.value) || 1.0; } catch (err) {}
       });
+    }
+
+    function init() {
+      initApiPanel();
+      initInputTabs();
+      initEditor();
+      initReader();
+      initAudioControls();
 
       var b = $("jsBadge");
       b.textContent = "🟢 준비 완료";
