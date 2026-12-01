@@ -1758,9 +1758,7 @@ async function extractSmartArticle(url) {
       });
     }
 
-    function init() {
-      initApiPanel();
-
+    function initInputTabs() {
       $("tabUrlBtn").addEventListener("click", function () {
         $("tabUrlBtn").classList.add("active"); $("tabTextBtn").classList.remove("active");
         $("urlPane").classList.remove("hidden"); $("textPane").classList.add("hidden");
@@ -1806,6 +1804,11 @@ async function extractSmartArticle(url) {
         $("openTextBtn").click();
       });
       $("clearTextBtn").addEventListener("click", function () { $("textInput").value = ""; $("statusMsg").textContent = ""; });
+    }
+
+    function init() {
+      initApiPanel();
+      initInputTabs();
 
       $("openEditBtn").addEventListener("click", function () {
         $("editTextarea").value = (currentTitle ? currentTitle + "\n\n" : "") + currentParagraphs.join("\n\n");
