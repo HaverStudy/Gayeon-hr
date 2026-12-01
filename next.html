@@ -1534,6 +1534,7 @@ async function extractSmartArticle(url) {
             if (hasCredibleArticleBody(paragraphs)) methodLabel += " + AI 정제";
           }
         } catch (e) {
+          // AI 정제가 실패해도 구조 추출 결과를 유지한다
         }
       }
 
