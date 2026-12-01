@@ -243,7 +243,7 @@
     var WORKER_PROXY_BASE = "https://gayeon-hr.akw200245.workers.dev";
     var GEMINI_TTS_ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent";
     var GEMINI_FLASH_ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
-    var GOOGLE_TTS_ENDPOINT_BASE = "https://translate.google.com/translate_tts?ie=UTF-8&tl=hr&client=tw-ob&q=";
+    var GOOGLE_TTS_ENDPOINT_BASE = WORKER_PROXY_BASE + "/tts?tl=hr&q=";
     var GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&dt=bd&q=";
     var GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&q=";
 
@@ -271,6 +271,7 @@
     var selectedSentIdx = -1;
     var isPlayingAll = false;
     var playRunId = 0;
+    var ttsActionStartMs = 0;
 
     var SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
@@ -280,6 +281,7 @@
 
     function $(id) { return document.getElementById(id); }
     function getSharedAudio() { return $("sharedAudio"); }
+    function ttsElapsed() { return ttsActionStartMs ? (Date.now() - ttsActionStartMs) : 0; }
 
     // ===== 저장소·유틸 =====
     function debugLog() {
@@ -293,11 +295,33 @@
       var line = "[" + new Date().toISOString().slice(11, 23) + "] " + parts.join(" ");
       console.log("[HR-Reader] " + parts.join(" "));
       debugBuffer.push(line);
-      if (debugBuffer.length > 150) debugBuffer.shift();
+      if (debugBuffer.length > 200) debugBuffer.shift();
       if (debugPreEl) {
         debugPreEl.textContent = debugBuffer.join("\n");
         debugPreEl.scrollTop = debugPreEl.scrollHeight;
       }
+    }
+
+    function logTtsEnvironment(tag) {
+      if (!IS_DEBUG) return;
+      var ua = navigator.userAgent || "";
+      var isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      var standalone = Boolean(window.navigator.standalone) ||
+        (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+      var hasSynth = Boolean(window.speechSynthesis && typeof SpeechSynthesisUtterance !== "undefined");
+      var voices = [];
+      try { voices = hasSynth ? (window.speechSynthesis.getVoices() || []) : []; } catch (e) {}
+      var hrVoices = voices.filter(function (v) { return /^(hr|bs|sr)/i.test(v.lang || ""); })
+        .map(function (v) { return v.name + "(" + v.lang + ")"; });
+
+      debugLog(tag || "tts_env", {
+        isIOS: isIOS,
+        standalone: standalone,
+        hasSynth: hasSynth,
+        voicesCount: voices.length,
+        hrVoices: hrVoices,
+        ttsBase: GOOGLE_TTS_ENDPOINT_BASE
+      });
     }
 
     function initDebugPanel() {
@@ -308,7 +332,7 @@
       panel.className = "debug-panel";
       panel.innerHTML =
         '<div class="row" style="justify-content:space-between;">' +
-        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4-Worker)</strong>' +
+        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4-Worker+TTS)</strong>' +
         '  <div class="row">' +
         '    <button type="button" id="copyDebugBtn" class="btn-primary btn-sm">📋 로그 복사</button>' +
         '    <button type="button" id="clearDebugBtn" class="btn-secondary btn-sm">지우기</button>' +
@@ -337,7 +361,36 @@
       window.addEventListener("unhandledrejection", function (ev) {
         debugLog("unhandledrejection", String(ev && ev.reason));
       });
+      window.addEventListener("error", function (ev) {
+        debugLog("window_error", { msg: ev.message, line: ev.lineno });
+      });
+
+      // 오디오 요소 진단 이벤트 리스너 (디버그 전용)
+      var audio = getSharedAudio();
+      if (audio) {
+        ["play", "playing", "pause", "ended", "stalled", "error"].forEach(function (evName) {
+          audio.addEventListener(evName, function () {
+            var errCode = (evName === "error" && audio.error) ? audio.error.code : null;
+            var srcShort = (audio.currentSrc || audio.src || "").slice(0, 60);
+            debugLog("audio_ev:" + evName, {
+              tMs: ttsElapsed(),
+              runId: playRunId,
+              readyState: audio.readyState,
+              errCode: errCode,
+              src: srcShort
+            });
+          });
+        });
+      }
+
+      if (window.speechSynthesis && typeof window.speechSynthesis.addEventListener === "function") {
+        window.speechSynthesis.addEventListener("voiceschanged", function () {
+          logTtsEnvironment("tts_voiceschanged");
+        });
+      }
+
       debugLog("env", { origin: window.location.origin, worker: WORKER_PROXY_BASE });
+      logTtsEnvironment("tts_env_init");
     }
 
     function safeGet(k, fallback) {
@@ -398,7 +451,7 @@
     }
 
     // =========================================================
-    // 3중 음성 엔진: ① 무제한 공통 표준 음성 ② AI 성우 ③ 기기 기본
+    // 3중 음성 엔진: ① 무제한 공통 표준 음성(Worker /tts) ② AI 성우 ③ 기기 기본
     // =========================================================
     // ===== 오디오 엔진 =====
     function unlockMobileAudio() {
@@ -415,13 +468,17 @@
           return p.then(function () {
             audio.pause();
             try { audio.currentTime = 0; } catch (e) {}
+            debugLog("unlockMobileAudio", { ok: true, tMs: ttsElapsed() });
             return true;
-          }).catch(function () {
+          }).catch(function (err) {
+            debugLog("unlockMobileAudio", { ok: false, tMs: ttsElapsed(), err: err && err.message });
             return false;
           });
         }
+        debugLog("unlockMobileAudio", { ok: true, sync: true, tMs: ttsElapsed() });
         return Promise.resolve(true);
       } catch (e) {
+        debugLog("unlockMobileAudio", { ok: false, tMs: ttsElapsed(), err: e && e.message });
         return Promise.resolve(false);
       }
     }
@@ -491,6 +548,7 @@
       var idx = 0;
       var fallbackStarted = false;
       var completed = false;
+      debugLog("playGoogleTtsText start", { chunks: chunks.length, runId: runId, tMs: ttsElapsed() });
 
       function finish(ok, error) {
         if (completed) return;
@@ -503,7 +561,7 @@
 
       function fallbackToDevice(reason) {
         if (runId !== playRunId || fallbackStarted || completed) return;
-        debugLog("TTS fallback -> DEVICE", reason);
+        debugLog("TTS fallback -> DEVICE", { reason: reason, chunkIdx: idx, tMs: ttsElapsed() });
         fallbackStarted = true;
         audio.onended = null;
         audio.onerror = null;
@@ -539,6 +597,7 @@
         var part = chunks[idx];
         var ttsUrl = GOOGLE_TTS_ENDPOINT_BASE + encodeURIComponent(part);
         var eventHandled = false;
+        debugLog("playGoogleTtsText chunk", { idx: idx, total: chunks.length, len: part.length, tMs: ttsElapsed() });
 
         audio.onended = function () {
           if (eventHandled || runId !== playRunId || completed) return;
@@ -656,15 +715,25 @@
         var hr = voices.find(function (v) { return /^hr(-|_|$)/i.test(v.lang); }) ||
                  voices.find(function (v) { return /^(hr|bs|sr)/i.test(v.lang); });
         if (hr) u.voice = hr;
+        debugLog("synth_speak", {
+          len: cleanText.length,
+          voice: hr ? (hr.name + "(" + hr.lang + ")") : "default",
+          tMs: ttsElapsed()
+        });
+        u.onstart = function () {
+          debugLog("synth_ev:start", { tMs: ttsElapsed() });
+        };
         u.onend = function () {
+          debugLog("synth_ev:end", { tMs: ttsElapsed() });
           if (settled) return;
           settled = true;
           finish(true);
         };
         u.onerror = function (event) {
+          var reason = event && (event.error || event.message);
+          debugLog("synth_ev:error", { reason: reason || "unknown", tMs: ttsElapsed() });
           if (settled) return;
           settled = true;
-          var reason = event && (event.error || event.message);
           finish(false, reason ? String(reason) : "기기 음성 엔진 오류");
         };
         window.speechSynthesis.speak(u);
@@ -693,6 +762,7 @@
 
     async function speakSingleItem(text, triggerBtn, defaultBtnLabel) {
       if (!text) return;
+      ttsActionStartMs = Date.now();
       stopAllAudio();
       var runId = ++playRunId;
       debugLog("TTS single start", { voice: $("voiceSelect").value, len: text.length, runId: runId });
@@ -770,6 +840,7 @@
       var fullText = buildFullArticleText();
       if (!fullText) return;
 
+      ttsActionStartMs = Date.now();
       stopAllAudio();
       var runId = ++playRunId;
       await unlockMobileAudio();
@@ -779,7 +850,7 @@
       var voiceName = $("voiceSelect").value;
       var apiKey = getApiKey();
       var audio = getSharedAudio();
-      debugLog("TTS playAll start", { voice: voiceName, len: fullText.length, runId: runId });
+      debugLog("TTS playAll start", { voice: voiceName, len: fullText.length, runId: runId, tMs: ttsElapsed() });
       $("readerBox").classList.add("speaking-all");
 
       function finishAll(ok, error) {
@@ -1219,7 +1290,6 @@
         if (clusters[k].weight > clusters[bestIdx].weight) bestIdx = k;
       }
 
-      // 중간 광고·갤러리로 나뉜 본문 형제 클러스터 병합 (하드 경계 이전까지만)
       var merged = [clusters[bestIdx]];
       var lastEnd = clusters[bestIdx].endIdx;
 
@@ -1351,7 +1421,6 @@
           if (blk) blocks.push(blk);
         });
 
-        // <p>가 거의 없는 div 기반 기사 페이지 보조 스캔
         if (pCount < 2) {
           root.querySelectorAll("div").forEach(function (d) {
             if (seenNodes.has(d) || d.querySelector("p, div, article, section, ul, ol")) return;
@@ -1460,12 +1529,10 @@
         semanticRes = clusterMainArticleBlocks(tokenizeElementsToBlocks([semanticRoot], title));
       }
 
-      // DOM 후보 선택: 프로파일 범위가 전체 DOM 점수의 92% 이상이면 깔끔한 프로파일 범위 우선
       var bestDom = (profileRes.score > 0 && profileRes.score >= semanticRes.score * 0.92)
         ? { res: profileRes, label: "프로파일 DOM (" + profile.name + ")" }
         : { res: semanticRes, label: "전체 DOM 클러스터" };
 
-      // JSON-LD는 DOM보다 동등 이상(95%+)일 때만 채택 (짧은 2문단 티저 과대평가 방지)
       var winner = bestDom.res;
       var methodLabel = bestDom.label;
       if (embedded && (winner.score === 0 || embedded.score >= winner.score * 0.95)) {
@@ -1735,7 +1802,6 @@
       var winner = await fetchViaWorker(url, profile);
       logs.push(winner);
 
-      // Worker 실패 또는 JS 전용 페이지(본문 0개)일 때만 Jina 2순위 폴백 실행
       if (!winner.ok) {
         $("statusMsg").textContent = "🔄 원문 직접 수집이 제한되어 리더 엔진(Jina)으로 전환 중...";
         var jinaRes = await fetchViaJina(url);
