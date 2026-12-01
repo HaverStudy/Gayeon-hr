@@ -243,9 +243,11 @@
     var WORKER_PROXY_BASE = "https://gayeon-hr.akw200245.workers.dev";
     var GEMINI_TTS_ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent";
     var GEMINI_FLASH_ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
-    var GOOGLE_TTS_ENDPOINT_BASE = "https://translate.google.com/translate_tts?ie=UTF-8&tl=hr&client=tw-ob&q=";
+    var GOOGLE_TTS_ENDPOINT_BASE = WORKER_PROXY_BASE + "/tts?tl=hr&q=";
     var GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&dt=bd&q=";
     var GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&q=";
+    var MYMEMORY_ENDPOINT_BASE = "https://api.mymemory.translated.net/get?langpair=hr|en&q=";
+    var WIKTIONARY_DEF_ENDPOINT_BASE = "https://en.wiktionary.org/api/rest_v1/page/definition/";
 
     var WORKER_HTML_TIMEOUT_MS = 10000;
     var JINA_FALLBACK_TIMEOUT_MS = 20000;
@@ -271,6 +273,8 @@
     var selectedSentIdx = -1;
     var isPlayingAll = false;
     var playRunId = 0;
+    var ttsActionStartMs = 0;
+    var skipGtxWorker = false;
 
     var SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
@@ -280,6 +284,7 @@
 
     function $(id) { return document.getElementById(id); }
     function getSharedAudio() { return $("sharedAudio"); }
+    function ttsElapsed() { return ttsActionStartMs ? (Date.now() - ttsActionStartMs) : 0; }
 
     // ===== 저장소·유틸 =====
     function debugLog() {
@@ -293,11 +298,33 @@
       var line = "[" + new Date().toISOString().slice(11, 23) + "] " + parts.join(" ");
       console.log("[HR-Reader] " + parts.join(" "));
       debugBuffer.push(line);
-      if (debugBuffer.length > 150) debugBuffer.shift();
+      if (debugBuffer.length > 200) debugBuffer.shift();
       if (debugPreEl) {
         debugPreEl.textContent = debugBuffer.join("\n");
         debugPreEl.scrollTop = debugPreEl.scrollHeight;
       }
+    }
+
+    function logTtsEnvironment(tag) {
+      if (!IS_DEBUG) return;
+      var ua = navigator.userAgent || "";
+      var isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      var standalone = Boolean(window.navigator.standalone) ||
+        (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+      var hasSynth = Boolean(window.speechSynthesis && typeof SpeechSynthesisUtterance !== "undefined");
+      var voices = [];
+      try { voices = hasSynth ? (window.speechSynthesis.getVoices() || []) : []; } catch (e) {}
+      var hrVoices = voices.filter(function (v) { return /^(hr|bs|sr)/i.test(v.lang || ""); })
+        .map(function (v) { return v.name + "(" + v.lang + ")"; });
+
+      debugLog(tag || "tts_env", {
+        isIOS: isIOS,
+        standalone: standalone,
+        hasSynth: hasSynth,
+        voicesCount: voices.length,
+        hrVoices: hrVoices,
+        ttsBase: GOOGLE_TTS_ENDPOINT_BASE
+      });
     }
 
     function initDebugPanel() {
@@ -308,7 +335,7 @@
       panel.className = "debug-panel";
       panel.innerHTML =
         '<div class="row" style="justify-content:space-between;">' +
-        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4-Worker)</strong>' +
+        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4.3-iOS-Wiktionary)</strong>' +
         '  <div class="row">' +
         '    <button type="button" id="copyDebugBtn" class="btn-primary btn-sm">📋 로그 복사</button>' +
         '    <button type="button" id="clearDebugBtn" class="btn-secondary btn-sm">지우기</button>' +
@@ -337,7 +364,35 @@
       window.addEventListener("unhandledrejection", function (ev) {
         debugLog("unhandledrejection", String(ev && ev.reason));
       });
+      window.addEventListener("error", function (ev) {
+        debugLog("window_error", { msg: ev.message, line: ev.lineno });
+      });
+
+      var audio = getSharedAudio();
+      if (audio) {
+        ["play", "playing", "pause", "ended", "stalled", "error"].forEach(function (evName) {
+          audio.addEventListener(evName, function () {
+            var errCode = (evName === "error" && audio.error) ? audio.error.code : null;
+            var srcShort = (audio.currentSrc || audio.src || "").slice(0, 60);
+            debugLog("audio_ev:" + evName, {
+              tMs: ttsElapsed(),
+              runId: playRunId,
+              readyState: audio.readyState,
+              errCode: errCode,
+              src: srcShort
+            });
+          });
+        });
+      }
+
+      if (window.speechSynthesis && typeof window.speechSynthesis.addEventListener === "function") {
+        window.speechSynthesis.addEventListener("voiceschanged", function () {
+          logTtsEnvironment("tts_voiceschanged");
+        });
+      }
+
       debugLog("env", { origin: window.location.origin, worker: WORKER_PROXY_BASE });
+      logTtsEnvironment("tts_env_init");
     }
 
     function safeGet(k, fallback) {
@@ -397,33 +452,49 @@
       return doc.documentElement.textContent || str;
     }
 
+    function stripHtmlToText(html) {
+      var div = document.createElement("div");
+      div.innerHTML = String(html || "");
+      return (div.textContent || "").replace(/\s+/g, " ").trim();
+    }
+
     // =========================================================
-    // 3중 음성 엔진: ① 무제한 공통 표준 음성 ② AI 성우 ③ 기기 기본
+    // 3중 음성 엔진: ① 무제한 공통 표준 음성(Worker /tts) ② AI 성우 ③ 기기 기본
     // =========================================================
     // ===== 오디오 엔진 =====
     function unlockMobileAudio() {
       var audio = getSharedAudio();
-      try {
-        audio.pause();
-        audio.onended = null;
-        audio.onerror = null;
-        audio.removeAttribute("src");
-        audio.src = SILENT_WAV;
-        audio.load();
-        var p = audio.play();
-        if (p && typeof p.then === "function") {
-          return p.then(function () {
-            audio.pause();
-            try { audio.currentTime = 0; } catch (e) {}
-            return true;
-          }).catch(function () {
-            return false;
-          });
+      return new Promise(function (resolve) {
+        var done = false;
+        function finish(ok, err) {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          debugLog("unlockMobileAudio", { ok: ok, tMs: ttsElapsed(), err: err || null });
+          resolve(ok);
         }
-        return Promise.resolve(true);
-      } catch (e) {
-        return Promise.resolve(false);
-      }
+        var timer = setTimeout(function () { finish(false, "timeout"); }, 300);
+        try {
+          audio.pause();
+          audio.onended = null;
+          audio.onerror = null;
+          audio.src = SILENT_WAV;
+          var p = audio.play();
+          if (p && typeof p.then === "function") {
+            p.then(function () {
+              audio.pause();
+              try { audio.currentTime = 0; } catch (e) {}
+              finish(true);
+            }).catch(function (err) {
+              finish(false, err && err.message);
+            });
+          } else {
+            finish(true);
+          }
+        } catch (e) {
+          finish(false, e && e.message);
+        }
+      });
     }
 
     function base64ToUint8Array(b64) {
@@ -491,6 +562,7 @@
       var idx = 0;
       var fallbackStarted = false;
       var completed = false;
+      debugLog("playGoogleTtsText start", { chunks: chunks.length, runId: runId, tMs: ttsElapsed() });
 
       function finish(ok, error) {
         if (completed) return;
@@ -503,7 +575,7 @@
 
       function fallbackToDevice(reason) {
         if (runId !== playRunId || fallbackStarted || completed) return;
-        debugLog("TTS fallback -> DEVICE", reason);
+        debugLog("TTS fallback -> DEVICE", { reason: reason, chunkIdx: idx, tMs: ttsElapsed() });
         fallbackStarted = true;
         audio.onended = null;
         audio.onerror = null;
@@ -517,7 +589,7 @@
         speakDeviceSingle(remaining, function (ok, error) {
           if (runId !== playRunId) return;
           finish(ok, ok ? null : (error || reason || "기기 음성 재생 실패"));
-        });
+        }, runId);
       }
 
       if (!chunks.length) {
@@ -539,6 +611,7 @@
         var part = chunks[idx];
         var ttsUrl = GOOGLE_TTS_ENDPOINT_BASE + encodeURIComponent(part);
         var eventHandled = false;
+        debugLog("playGoogleTtsText chunk", { idx: idx, total: chunks.length, len: part.length, tMs: ttsElapsed() });
 
         audio.onended = function () {
           if (eventHandled || runId !== playRunId || completed) return;
@@ -636,9 +709,13 @@
       }
     }
 
-    function speakDeviceSingle(text, onDone) {
+    function speakDeviceSingle(text, onDone, runId) {
       var cleanText = String(text || "").trim();
+      var myRunId = runId !== undefined ? runId : playRunId;
+      var finished = false;
       function finish(ok, error) {
+        if (finished) return;
+        finished = true;
         if (typeof onDone === "function") onDone(ok, error || null);
       }
       if (!cleanText) { finish(false, "재생할 텍스트가 비어 있습니다."); return; }
@@ -646,28 +723,56 @@
         finish(false, "이 브라우저는 기기 음성 재생을 지원하지 않습니다.");
         return;
       }
+
+      var parts = cleanText.length > 180 ? splitSentences(cleanText) : [cleanText];
+      if (!parts.length) { finish(false, "재생할 텍스트가 비어 있습니다."); return; }
+
       try {
-        window.speechSynthesis.cancel();
-        var u = new SpeechSynthesisUtterance(cleanText);
-        var settled = false;
-        u.lang = "hr-HR";
-        u.rate = parseFloat($("rateSlider").value) || 1.0;
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          window.speechSynthesis.cancel();
+        }
         var voices = window.speechSynthesis.getVoices() || [];
         var hr = voices.find(function (v) { return /^hr(-|_|$)/i.test(v.lang); }) ||
                  voices.find(function (v) { return /^(hr|bs|sr)/i.test(v.lang); });
-        if (hr) u.voice = hr;
-        u.onend = function () {
-          if (settled) return;
-          settled = true;
-          finish(true);
-        };
-        u.onerror = function (event) {
-          if (settled) return;
-          settled = true;
-          var reason = event && (event.error || event.message);
-          finish(false, reason ? String(reason) : "기기 음성 엔진 오류");
-        };
-        window.speechSynthesis.speak(u);
+        var idx = 0;
+
+        debugLog("synth_queue_start", {
+          parts: parts.length,
+          totalLen: cleanText.length,
+          voice: hr ? (hr.name + "(" + hr.lang + ")") : "default",
+          tMs: ttsElapsed()
+        });
+
+        function speakNext() {
+          if (myRunId !== playRunId || finished) return;
+          if (idx >= parts.length) { finish(true); return; }
+
+          var u = new SpeechSynthesisUtterance(parts[idx]);
+          var settled = false;
+          u.lang = "hr-HR";
+          u.rate = parseFloat($("rateSlider").value) || 1.0;
+          if (hr) u.voice = hr;
+
+          u.onstart = function () {
+            if (idx === 0) debugLog("synth_ev:start", { tMs: ttsElapsed(), partIdx: idx });
+          };
+          u.onend = function () {
+            if (settled || myRunId !== playRunId || finished) return;
+            settled = true;
+            idx++;
+            speakNext();
+          };
+          u.onerror = function (event) {
+            var reason = event && (event.error || event.message);
+            debugLog("synth_ev:error", { reason: reason || "unknown", partIdx: idx, tMs: ttsElapsed() });
+            if (settled || myRunId !== playRunId || finished) return;
+            settled = true;
+            finish(false, reason ? String(reason) : "기기 음성 엔진 오류");
+          };
+          window.speechSynthesis.speak(u);
+        }
+
+        speakNext();
       } catch (e) {
         finish(false, e.message || "기기 음성 재생 오류");
       }
@@ -693,15 +798,14 @@
 
     async function speakSingleItem(text, triggerBtn, defaultBtnLabel) {
       if (!text) return;
+      ttsActionStartMs = Date.now();
       stopAllAudio();
       var runId = ++playRunId;
-      debugLog("TTS single start", { voice: $("voiceSelect").value, len: text.length, runId: runId });
-      await unlockMobileAudio();
-      if (runId !== playRunId) return;
-
       var voiceName = $("voiceSelect").value;
       var apiKey = getApiKey();
       var audio = getSharedAudio();
+      debugLog("TTS single start", { voice: voiceName, len: text.length, runId: runId });
+
       var done = function (ok, error) {
         if (runId !== playRunId) return;
         if (!ok) $("statusMsg").textContent = "⚠️ 음성 재생 실패: " + (error || "알 수 없는 오류");
@@ -712,7 +816,7 @@
         return;
       }
       if (voiceName === "DEVICE") {
-        speakDeviceSingle(text, done);
+        speakDeviceSingle(text, done, runId);
         return;
       }
       if (!apiKey) {
@@ -720,6 +824,9 @@
         playGoogleTtsText(text, runId, done);
         return;
       }
+
+      await unlockMobileAudio();
+      if (runId !== playRunId) return;
 
       if (triggerBtn) triggerBtn.textContent = "⏳ 로딩...";
       var res = await fetchGeminiAudioUrl(text, voiceName, apiKey, runId);
@@ -770,16 +877,14 @@
       var fullText = buildFullArticleText();
       if (!fullText) return;
 
+      ttsActionStartMs = Date.now();
       stopAllAudio();
       var runId = ++playRunId;
-      await unlockMobileAudio();
-      if (runId !== playRunId) return;
-
       isPlayingAll = true;
       var voiceName = $("voiceSelect").value;
       var apiKey = getApiKey();
       var audio = getSharedAudio();
-      debugLog("TTS playAll start", { voice: voiceName, len: fullText.length, runId: runId });
+      debugLog("TTS playAll start", { voice: voiceName, len: fullText.length, runId: runId, tMs: ttsElapsed() });
       $("readerBox").classList.add("speaking-all");
 
       function finishAll(ok, error) {
@@ -809,7 +914,7 @@
       if (voiceName === "DEVICE") {
         $("playAllBtn").textContent = "⏸ 정지";
         $("statusMsg").textContent = "🔊 기기 기본 음성 낭독 중 — 재생 중에도 단어를 눌러 뜻을 확인할 수 있습니다.";
-        speakDeviceSingle(fullText, finishAll);
+        speakDeviceSingle(fullText, finishAll, runId);
         return;
       }
 
@@ -822,6 +927,9 @@
         playGoogleFallback("ℹ️ 기사가 길어 AI 성우의 일부 누락을 방지하기 위해 전체 공통 음성으로 낭독합니다.");
         return;
       }
+
+      await unlockMobileAudio();
+      if (!isPlayingAll || runId !== playRunId) return;
 
       $("playAllBtn").textContent = "⏳ 음성 생성 중...";
       $("statusMsg").textContent = "🎙️ [" + voiceName + "] 성우가 기사 전체 음성을 준비하는 중입니다...";
@@ -870,7 +978,6 @@
     // =========================================================
     // ===== 기사 추출 =====
 
-    // --- [Layer 2] 언론사별 선언형 프로파일 ---
     var SITE_PROFILES = [
       {
         name: "24sata.hr",
@@ -980,7 +1087,6 @@
       return DEFAULT_SITE_PROFILE;
     }
 
-    // --- 공통 텍스트 판별 유틸 ---
     function normalizeForCompare(str) {
       return String(str || "")
         .toLowerCase()
@@ -1071,7 +1177,6 @@
       return credible.some(function (p) { return p.length >= 100; });
     }
 
-    // --- [Layer 3] 통합 블록 분류기 + 연속 본문 밀도 클러스터링 ---
     function classifyTextBlock(plainText, meta, title) {
       var t = String(plainText || "").replace(/\s+/g, " ").trim();
       if (!t) return null;
@@ -1219,7 +1324,6 @@
         if (clusters[k].weight > clusters[bestIdx].weight) bestIdx = k;
       }
 
-      // 중간 광고·갤러리로 나뉜 본문 형제 클러스터 병합 (하드 경계 이전까지만)
       var merged = [clusters[bestIdx]];
       var lastEnd = clusters[bestIdx].endIdx;
 
@@ -1268,7 +1372,6 @@
       };
     }
 
-    // --- DOM 토크나이저 & HTML 파서 ---
     function getTextLinkRatio(el, textLength) {
       var linkedLength = 0;
       el.querySelectorAll("a").forEach(function (a) {
@@ -1351,7 +1454,6 @@
           if (blk) blocks.push(blk);
         });
 
-        // <p>가 거의 없는 div 기반 기사 페이지 보조 스캔
         if (pCount < 2) {
           root.querySelectorAll("div").forEach(function (d) {
             if (seenNodes.has(d) || d.querySelector("p, div, article, section, ul, ol")) return;
@@ -1460,12 +1562,10 @@
         semanticRes = clusterMainArticleBlocks(tokenizeElementsToBlocks([semanticRoot], title));
       }
 
-      // DOM 후보 선택: 프로파일 범위가 전체 DOM 점수의 92% 이상이면 깔끔한 프로파일 범위 우선
       var bestDom = (profileRes.score > 0 && profileRes.score >= semanticRes.score * 0.92)
         ? { res: profileRes, label: "프로파일 DOM (" + profile.name + ")" }
         : { res: semanticRes, label: "전체 DOM 클러스터" };
 
-      // JSON-LD는 DOM보다 동등 이상(95%+)일 때만 채택 (짧은 2문단 티저 과대평가 방지)
       var winner = bestDom.res;
       var methodLabel = bestDom.label;
       if (embedded && (winner.score === 0 || embedded.score >= winner.score * 0.95)) {
@@ -1490,7 +1590,6 @@
       };
     }
 
-    // --- 마크다운 토크나이저 (Jina 2순위 폴백 전용) ---
     function tokenizeMarkdownBlocks(raw, title) {
       var lines = String(raw || "").split(/\n+/);
       var blocks = [];
@@ -1578,7 +1677,6 @@
       };
     }
 
-    // --- [Layer 1] RawFetcher: Worker 1순위 + Jina 2순위 폴백 ---
     async function fetchViaWorker(url, profile) {
       var t0 = Date.now();
       var endpoint = WORKER_PROXY_BASE + "/?url=" + encodeURIComponent(url);
@@ -1665,7 +1763,6 @@
       }
     }
 
-    // --- [Layer 4] AiQualityGate (API 키 존재 시 사후 검수) ---
     async function reviewWithAiQualityGate(title, paragraphs, apiKey) {
       if (!apiKey || paragraphs.length < 2) {
         debugLog("AiQualityGate", { skipped: true, reason: apiKey ? "too_short" : "no_api_key" });
@@ -1725,7 +1822,6 @@
       return { paragraphs: paragraphs, reviewed: false };
     }
 
-    // --- 파이프라인 오케스트레이터 ---
     async function extractSmartArticle(url) {
       var startedAt = Date.now();
       var profile = getSiteProfile(url);
@@ -1735,7 +1831,6 @@
       var winner = await fetchViaWorker(url, profile);
       logs.push(winner);
 
-      // Worker 실패 또는 JS 전용 페이지(본문 0개)일 때만 Jina 2순위 폴백 실행
       if (!winner.ok) {
         $("statusMsg").textContent = "🔄 원문 직접 수집이 제한되어 리더 엔진(Jina)으로 전환 중...";
         var jinaRes = await fetchViaJina(url);
@@ -1828,6 +1923,109 @@
       closeSheet();
     }
 
+    // Google Translate 1순위 직접 -> 2순위 Worker 프록시 (429 확인 시 세션 내 생략)
+    async function fetchGoogleTranslateJson(targetUrl, label) {
+      try {
+        var res = await fetchWithTimeout(targetUrl, {}, 3500);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        var data = await res.json();
+        if (!Array.isArray(data)) throw new Error("invalid json");
+        debugLog("dict_route", { label: label, via: "direct" });
+        return data;
+      } catch (directErr) {
+        debugLog("dict_direct_fail", { label: label, err: directErr && directErr.message });
+      }
+
+      if (skipGtxWorker) throw new Error("Worker skipped (429 cached)");
+
+      var proxied = WORKER_PROXY_BASE + "/?url=" + encodeURIComponent(targetUrl);
+      var wRes = await fetchWithTimeout(proxied, {}, 5000);
+      if (wRes.status === 429) {
+        skipGtxWorker = true;
+        throw new Error("Worker HTTP 429");
+      }
+      if (!wRes.ok) throw new Error("Worker HTTP " + wRes.status);
+      var wData = await wRes.json();
+      if (!Array.isArray(wData)) throw new Error("worker invalid json");
+      debugLog("dict_route", { label: label, via: "worker" });
+      return wData;
+    }
+
+    // MyMemory 무료 번역 폴백 (기본 뜻 + 후보 번역 목록 반환)
+    async function fetchMyMemoryFallback(text, label) {
+      var res = await fetchWithTimeout(MYMEMORY_ENDPOINT_BASE + encodeURIComponent(text), {}, 6000);
+      if (!res.ok) throw new Error("MyMemory HTTP " + res.status);
+      var data = await res.json();
+      var translated = data && data.responseData && data.responseData.translatedText;
+      if (!translated) throw new Error("MyMemory empty");
+      var primary = String(translated).trim();
+      var alts = [];
+      if (Array.isArray(data.matches)) {
+        var seen = {};
+        seen[primary.toLowerCase()] = true;
+        data.matches.forEach(function (m) {
+          var t = m && m.translation ? String(m.translation).trim() : "";
+          if (t && t.length <= 45 && !seen[t.toLowerCase()] && alts.length < 4) {
+            seen[t.toLowerCase()] = true;
+            alts.push(t);
+          }
+        });
+      }
+      debugLog("dict_route", { label: label, via: "mymemory" });
+      return { primary: primary, alts: alts };
+    }
+
+    // Wiktionary 세르보크로아티아어(sh) 품사·문법형·원형 사전 조회
+    async function fetchWiktionaryRaw(term) {
+      var url = WIKTIONARY_DEF_ENDPOINT_BASE + encodeURIComponent(term.toLowerCase());
+      var res = await fetchWithTimeout(url, {}, 5000);
+      if (!res.ok) return null;
+      var data = await res.json();
+      var list = data.sh || data.hr || data.bs || data.sr;
+      if (!Array.isArray(list) || !list.length) return null;
+
+      var entries = [];
+      var lemmaHint = "";
+      list.forEach(function (section) {
+        var pos = (section.partOfSpeech || "entry").toLowerCase();
+        var defs = [];
+        (section.definitions || []).forEach(function (d) {
+          var txt = stripHtmlToText(d && d.definition);
+          if (!txt || defs.length >= 3) return;
+          defs.push(txt);
+          if (!lemmaHint) {
+            var lm = txt.match(/\bof\s+([A-Za-zÀ-ÖØ-öø-ÿČčĆćĐđŠšŽž-]+)\b/i);
+            if (lm && lm[1] && lm[1].toLowerCase() !== term.toLowerCase()) {
+              lemmaHint = lm[1];
+            }
+          }
+        });
+        if (defs.length) entries.push({ pos: pos, terms: defs });
+      });
+      return { entries: entries, lemmaHint: lemmaHint };
+    }
+
+    async function fetchWiktionaryEntries(word) {
+      try {
+        var first = await fetchWiktionaryRaw(word);
+        if (!first || !first.entries.length) return [];
+        var out = first.entries.slice(0, 3);
+        // 굴절형("instrumental singular of majka")이면 원형 뜻도 1회 추가 조회
+        if (first.lemmaHint) {
+          var base = await fetchWiktionaryRaw(first.lemmaHint).catch(function () { return null; });
+          if (base && base.entries.length) {
+            base.entries.slice(0, 2).forEach(function (e) {
+              out.push({ pos: first.lemmaHint + " · " + e.pos, terms: e.terms });
+            });
+          }
+        }
+        debugLog("dict_route", { label: "wiktionary", word: word, entries: out.length });
+        return out;
+      } catch (e) {
+        return [];
+      }
+    }
+
     async function lookupWordFree(word) {
       var k = "D::" + word.toLowerCase();
       if (wordCache[k]) {
@@ -1835,18 +2033,39 @@
         return wordCache[k];
       }
       debugLog("wordCache MISS", k);
-      var res = await fetchWithTimeout(GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE + encodeURIComponent(word), {}, 6000);
-      var data = await res.json();
-      var primary = data[0] ? data[0].map(function (x) { return x[0]; }).join("") : "";
-      var entries = [];
-      if (Array.isArray(data[1])) {
-        data[1].forEach(function (g) {
-          var terms = (g[1] || []).slice(0, 5);
-          if (terms.length) entries.push({ pos: g[0], terms: terms });
-        });
+      var url = GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE + encodeURIComponent(word);
+      try {
+        var data = await fetchGoogleTranslateJson(url, "word");
+        var primary = data[0] ? data[0].map(function (x) { return x[0]; }).join("") : "";
+        var entries = [];
+        if (Array.isArray(data[1])) {
+          data[1].forEach(function (g) {
+            var terms = (g[1] || []).slice(0, 5);
+            if (terms.length) entries.push({ pos: g[0], terms: terms });
+          });
+        }
+        wordCache[k] = { primary: primary, entries: entries };
+        return wordCache[k];
+      } catch (e) {
+        debugLog("word_worker_fail", { word: word, err: e && e.message });
+        var results = await Promise.all([
+          fetchMyMemoryFallback(word, "word").catch(function () { return null; }),
+          fetchWiktionaryEntries(word)
+        ]);
+        var mm = results[0];
+        var wikiEntries = results[1] || [];
+        if (!mm && !wikiEntries.length) throw new Error("사전 조회 실패");
+
+        var entriesOut = wikiEntries;
+        if (!entriesOut.length && mm && mm.alts.length) {
+          entriesOut = [{ pos: "alt", terms: mm.alts }];
+        }
+        wordCache[k] = {
+          primary: (mm && mm.primary) || (wikiEntries[0] && wikiEntries[0].terms[0]) || "",
+          entries: entriesOut
+        };
+        return wordCache[k];
       }
-      wordCache[k] = { primary: primary, entries: entries };
-      return wordCache[k];
     }
 
     async function translateSentFree(sent) {
@@ -1855,11 +2074,19 @@
         return sentCache[sent];
       }
       debugLog("sentCache MISS", sent.slice(0, 30));
-      var res = await fetchWithTimeout(GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE + encodeURIComponent(sent), {}, 6000);
-      var data = await res.json();
-      var en = data[0] ? data[0].map(function (x) { return x[0]; }).join("") : "";
-      sentCache[sent] = en;
-      return en;
+      var url = GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE + encodeURIComponent(sent);
+      try {
+        var data = await fetchGoogleTranslateJson(url, "sent");
+        var en = data[0] ? data[0].map(function (x) { return x[0]; }).join("") : "";
+        if (!en) throw new Error("empty translation");
+        sentCache[sent] = en;
+        return en;
+      } catch (e) {
+        debugLog("sent_worker_fail", { err: e && e.message });
+        var fb = await fetchMyMemoryFallback(sent, "sent");
+        sentCache[sent] = fb.primary;
+        return fb.primary;
+      }
     }
 
     async function lookupGemini(word, sentence, apiKey) {
@@ -1901,7 +2128,8 @@
       var sEl = document.querySelector('.sentence[data-sidx="' + sIdx + '"]');
       if (sEl) sEl.classList.add("selected");
 
-      selectedWord = wordEl.getAttribute("data-word");
+      var clickedWord = wordEl.getAttribute("data-word");
+      selectedWord = clickedWord;
       selectedSentIdx = sIdx;
       var sText = flatSentences[sIdx] ? flatSentences[sIdx].text : "";
 
@@ -1915,12 +2143,12 @@
       openSheet();
 
       var key = getApiKey();
-      var ck = "AI::" + selectedWord.toLowerCase() + "::" + sText;
+      var ck = "AI::" + clickedWord.toLowerCase() + "::" + sText;
       if (key) {
         try {
-          var ai = wordCache[ck] || await lookupGemini(selectedWord, sText, key);
+          var ai = wordCache[ck] || await lookupGemini(clickedWord, sText, key);
           wordCache[ck] = ai;
-          if (selectedWord !== wordEl.getAttribute("data-word") || selectedSentIdx !== sIdx) return;
+          if (selectedWord !== clickedWord || selectedSentIdx !== sIdx) return;
           $("lemmaTagEl").textContent = "원형: " + ai.lemma + " · " + ai.grammar;
           $("lemmaTagEl").classList.remove("hidden");
           $("wordMeaningsEl").innerHTML =
@@ -1931,20 +2159,30 @@
         } catch (e) {}
       }
 
-      try {
-        var res = await Promise.all([lookupWordFree(selectedWord), translateSentFree(sText)]);
-        if (selectedWord !== wordEl.getAttribute("data-word") || selectedSentIdx !== sIdx) return;
-        var d = res[0], html = "";
+      lookupWordFree(clickedWord).then(function (d) {
+        if (selectedWord !== clickedWord || selectedSentIdx !== sIdx) return;
+        var html = "";
         if (d.primary) html += '<div class="dict-entry"><strong>' + escapeHtml(d.primary) + "</strong></div>";
         d.entries.forEach(function (en) {
           html += '<div class="dict-entry"><span class="pos-tag">' + escapeHtml(en.pos) + "</span>" + escapeHtml(en.terms.join(", ")) + "</div>";
         });
         $("wordMeaningsEl").innerHTML = html || "뜻을 찾지 못했습니다.";
-        $("sentenceEnEl").textContent = res[1] || "번역 실패";
-      } catch (e) {
-        $("wordMeaningsEl").textContent = "사전 조회 실패";
-        $("sentenceEnEl").textContent = "번역 실패";
-      }
+      }).catch(function (err) {
+        debugLog("onWordClick word err", err && err.message);
+        if (selectedWord === clickedWord && selectedSentIdx === sIdx) {
+          $("wordMeaningsEl").textContent = "사전 조회 실패";
+        }
+      });
+
+      translateSentFree(sText).then(function (en) {
+        if (selectedWord !== clickedWord || selectedSentIdx !== sIdx) return;
+        $("sentenceEnEl").textContent = en || "번역 실패";
+      }).catch(function (err) {
+        debugLog("onWordClick sent err", err && err.message);
+        if (selectedWord === clickedWord && selectedSentIdx === sIdx) {
+          $("sentenceEnEl").textContent = "번역 실패";
+        }
+      });
     }
 
     function openSheet() { $("inspector").classList.add("mobile-open"); document.body.classList.add("sheet-open"); }
