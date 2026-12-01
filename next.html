@@ -1592,7 +1592,11 @@ async function extractSmartArticle(url) {
 
     async function lookupWordFree(word) {
       var k = "D::" + word.toLowerCase();
-      if (wordCache[k]) return wordCache[k];
+      if (wordCache[k]) {
+        debugLog("wordCache HIT", k);
+        return wordCache[k];
+      }
+      debugLog("wordCache MISS", k);
       var res = await fetchWithTimeout("https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&dt=bd&q=" + encodeURIComponent(word), {}, 6000);
       var data = await res.json();
       var primary = data[0] ? data[0].map(function (x) { return x[0]; }).join("") : "";
@@ -1608,7 +1612,11 @@ async function extractSmartArticle(url) {
     }
 
     async function translateSentFree(sent) {
-      if (sentCache[sent]) return sentCache[sent];
+      if (sentCache[sent]) {
+        debugLog("sentCache HIT", sent.slice(0, 30));
+        return sentCache[sent];
+      }
+      debugLog("sentCache MISS", sent.slice(0, 30));
       var res = await fetchWithTimeout("https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&q=" + encodeURIComponent(sent), {}, 6000);
       var data = await res.json();
       var en = data[0] ? data[0].map(function (x) { return x[0]; }).join("") : "";
