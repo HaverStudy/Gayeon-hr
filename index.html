@@ -243,7 +243,6 @@
     var GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&dt=bd&q=";
     var GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&q=";
     var MYMEMORY_ENDPOINT_BASE = "https://api.mymemory.translated.net/get?langpair=hr|en&q=";
-    var WIKTIONARY_DEF_ENDPOINT_BASE = "https://en.wiktionary.org/api/rest_v1/page/definition/";
 
     var WORKER_HTML_TIMEOUT_MS = 10000;
     var JINA_FALLBACK_TIMEOUT_MS = 20000;
@@ -327,7 +326,7 @@
       panel.className = "debug-panel";
       panel.innerHTML =
         '<div class="row" style="justify-content:space-between;">' +
-        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4.5-Clean-Final)</strong>' +
+        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4.9-No-Wikt)</strong>' +
         '  <div class="row">' +
         '    <button type="button" id="copyDebugBtn" class="btn-primary btn-sm">📋 로그 복사</button>' +
         '    <button type="button" id="clearDebugBtn" class="btn-secondary btn-sm">지우기</button>' +
@@ -449,12 +448,6 @@
     function decodeHtmlEntities(str) {
       var doc = new DOMParser().parseFromString(str, "text/html");
       return doc.documentElement.textContent || str;
-    }
-
-    function stripHtmlToText(html) {
-      var div = document.createElement("div");
-      div.innerHTML = String(html || "");
-      return (div.textContent || "").replace(/\s+/g, " ").trim();
     }
 
     // =========================================================
@@ -1748,55 +1741,6 @@
       return { primary: primary, alts: alts };
     }
 
-    async function fetchWiktionaryRaw(term) {
-      var url = WIKTIONARY_DEF_ENDPOINT_BASE + encodeURIComponent(term.toLowerCase());
-      var res = await fetchWithTimeout(url, {}, 5000);
-      if (!res.ok) return null;
-      var data = await res.json();
-      var list = data.sh || data.hr || data.bs || data.sr;
-      if (!Array.isArray(list) || !list.length) return null;
-
-      var entries = [];
-      var lemmaHint = "";
-      list.forEach(function (section) {
-        var pos = (section.partOfSpeech || "entry").toLowerCase();
-        var defs = [];
-        (section.definitions || []).forEach(function (d) {
-          var txt = stripHtmlToText(d && d.definition);
-          if (!txt || defs.length >= 3) return;
-          defs.push(txt);
-          if (!lemmaHint) {
-            var lm = txt.match(/\bof\s+([A-Za-zÀ-ÖØ-öø-ÿČčĆćĐđŠšŽž-]+)\b/i);
-            if (lm && lm[1] && lm[1].toLowerCase() !== term.toLowerCase()) {
-              lemmaHint = lm[1];
-            }
-          }
-        });
-        if (defs.length) entries.push({ pos: pos, terms: defs });
-      });
-      return { entries: entries, lemmaHint: lemmaHint };
-    }
-
-    async function fetchWiktionaryEntries(word) {
-      try {
-        var first = await fetchWiktionaryRaw(word);
-        if (!first || !first.entries.length) return [];
-        var out = first.entries.slice(0, 3);
-        if (first.lemmaHint) {
-          var base = await fetchWiktionaryRaw(first.lemmaHint).catch(function () { return null; });
-          if (base && base.entries.length) {
-            base.entries.slice(0, 2).forEach(function (e) {
-              out.push({ pos: first.lemmaHint + " · " + e.pos, terms: e.terms });
-            });
-          }
-        }
-        debugLog("dict_route", { label: "wiktionary", word: word, entries: out.length });
-        return out;
-      } catch (e) {
-        return [];
-      }
-    }
-
     async function lookupWordFree(word) {
       var k = "D::" + word.toLowerCase();
       if (wordCache[k]) {
@@ -1805,35 +1749,37 @@
       }
       debugLog("wordCache MISS", k);
       var url = GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE + encodeURIComponent(word);
+
       try {
         var data = await fetchGoogleTranslateJson(url, "word");
-        var primary = data[0] ? data[0].map(function (x) { return x[0]; }).join("") : "";
+        var primary = data[0] ? data[0].map(function (x) { return x[0]; }).join("").trim() : "";
         var entries = [];
         if (Array.isArray(data[1])) {
-          data[1].forEach(function (g) {
-            var terms = (g[1] || []).slice(0, 5);
-            if (terms.length) entries.push({ pos: g[0], terms: terms });
+          data[1].forEach(function (group) {
+            var pos = group && group[0] ? String(group[0]).trim() : "";
+            var rawTerms = group && Array.isArray(group[1]) ? group[1] : [];
+            var terms = rawTerms
+              .map(function (t) { return String(t || "").trim(); })
+              .filter(function (t) { return t && t.toLowerCase() !== primary.toLowerCase(); })
+              .slice(0, 4);
+            if (pos && terms.length) {
+              entries.push({ pos: pos, terms: terms });
+            }
           });
         }
-        wordCache[k] = { primary: primary, entries: entries };
+        if (!primary && !entries.length) throw new Error("empty word translation");
+        wordCache[k] = {
+          primary: primary || (entries[0] && entries[0].terms[0]) || "",
+          entries: entries.slice(0, 3)
+        };
         return wordCache[k];
       } catch (e) {
-        debugLog("word_worker_fail", { word: word, err: e && e.message });
-        var results = await Promise.all([
-          fetchMyMemoryFallback(word, "word").catch(function () { return null; }),
-          fetchWiktionaryEntries(word)
-        ]);
-        var mm = results[0];
-        var wikiEntries = results[1] || [];
-        if (!mm && !wikiEntries.length) throw new Error("사전 조회 실패");
-
-        var entriesOut = wikiEntries;
-        if (!entriesOut.length && mm && mm.alts.length) {
-          entriesOut = [{ pos: "alt", terms: mm.alts }];
-        }
+        debugLog("word_google_fail", { word: word, err: e && e.message });
+        var mm = await fetchMyMemoryFallback(word, "word");
+        if (!mm.primary) throw new Error("사전 조회 실패");
         wordCache[k] = {
-          primary: (mm && mm.primary) || (wikiEntries[0] && wikiEntries[0].terms[0]) || "",
-          entries: entriesOut
+          primary: mm.primary,
+          entries: mm.alts.length ? [{ pos: "alt", terms: mm.alts.slice(0, 3) }] : []
         };
         return wordCache[k];
       }
