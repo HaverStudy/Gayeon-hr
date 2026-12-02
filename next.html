@@ -73,7 +73,6 @@
     .close-mobile-btn { display: none; background: #f1f5f9; color: var(--text); padding: 4px 10px; border-radius: 8px; }
     .word-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
     .clicked-word { font-size: 1.36rem; font-weight: 800; color: var(--primary); word-break: break-word; }
-    .lemma-tag { font-size: 0.82rem; color: #475569; background: #f1f5f9; padding: 3px 8px; border-radius: 6px; display: inline-block; margin-top: 4px; }
     .section-box { margin-bottom: 14px; }
     .section-label { font-size: 0.78rem; font-weight: 700; color: var(--muted); margin-bottom: 5px; display: flex; align-items: center; justify-content: space-between; }
     .dict-entry { margin-bottom: 6px; font-size: 0.93rem; }
@@ -123,7 +122,7 @@
         <button type="button" id="saveKeyBtn" class="btn-primary btn-sm">저장</button>
         <button type="button" id="clearKeyBtn" class="btn-secondary btn-sm">삭제</button>
       </div>
-      <div class="hint">🔒 키는 내 브라우저에만 저장됩니다. (역할: ① 추출 기사 노이즈 2차 검수 ② 단어 원형·문법·영/한 사전 및 문장 번역 보완)</div>
+      <div class="hint">🔒 키는 내 브라우저에만 저장됩니다. (역할: URL 추출 기사 노이즈 2차 검수 전용 · 단어/문장 번역에는 API를 쓰지 않습니다)</div>
     </div>
 
     <div class="card">
@@ -197,7 +196,6 @@
           <div class="word-head">
             <div>
               <div id="clickedWordEl" class="clicked-word"></div>
-              <div id="lemmaTagEl" class="lemma-tag hidden"></div>
             </div>
             <button type="button" id="speakWordBtn" class="btn-tts btn-sm">🔊 단어</button>
           </div>
@@ -326,7 +324,7 @@
       panel.className = "debug-panel";
       panel.innerHTML =
         '<div class="row" style="justify-content:space-between;">' +
-        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4.9-No-Wikt)</strong>' +
+        '  <strong>🛠️ 디버그 패널 (?debug=1 · v5.0-AI-QA-Only)</strong>' +
         '  <div class="row">' +
         '    <button type="button" id="copyDebugBtn" class="btn-primary btn-sm">📋 로그 복사</button>' +
         '    <button type="button" id="clearDebugBtn" class="btn-secondary btn-sm">지우기</button>' +
@@ -423,9 +421,9 @@
       if (!has) {
         $("apiToggleBtn").textContent = "⚙️ AI API 키";
       } else if (isVertexAqKey(key)) {
-        $("apiToggleBtn").textContent = "⚙️ Vertex AI 활성 ✓";
+        $("apiToggleBtn").textContent = "⚙️ Vertex 검수 활성 ✓";
       } else {
-        $("apiToggleBtn").textContent = "⚙️ Gemini AI 활성 ✓";
+        $("apiToggleBtn").textContent = "⚙️ Gemini 검수 활성 ✓";
       }
       $("apiToggleBtn").classList.toggle("active", has);
     }
@@ -1544,7 +1542,7 @@
       return JSON.parse(textOut);
     }
 
-    // AI 역할 ①: 추출된 기사 본문 2차 노이즈 검수
+    // AI 유일 역할: 추출된 기사 본문 2차 노이즈 검수
     async function reviewWithAiQualityGate(title, paragraphs, apiKey) {
       if (!apiKey || paragraphs.length < 2) {
         debugLog("AiQualityGate", { skipped: true, reason: apiKey ? "too_short" : "no_api_key" });
@@ -1806,24 +1804,7 @@
       }
     }
 
-    // AI 역할 ②: 클릭 단어 원형·문법·영/한 사전 및 문장 번역 보완
-    async function lookupGemini(word, sentence, apiKey) {
-      var prompt = '크로아티아어/보스니아어 문장 속 단어 "' + word + '"를 분석하고 문장 전체를 자연스러운 영어로 번역해 주세요.\n문장: "' + sentence + '"';
-      var schema = {
-        type: "OBJECT",
-        properties: {
-          lemma: { type: "STRING" },
-          grammar: { type: "STRING" },
-          dict_meanings_en: { type: "STRING" },
-          dict_meanings_ko: { type: "STRING" },
-          sentence_en: { type: "STRING" }
-        },
-        required: ["lemma", "grammar", "dict_meanings_en", "dict_meanings_ko", "sentence_en"]
-      };
-      return await callGeminiFlashJson(prompt, schema, 0.2, apiKey, 9000);
-    }
-
-    async function onWordClick(wordEl) {
+    function onWordClick(wordEl) {
       document.querySelectorAll(".word.selected").forEach(function (el) { el.classList.remove("selected"); });
       document.querySelectorAll(".sentence.selected").forEach(function (el) { el.classList.remove("selected"); });
       wordEl.classList.add("selected");
@@ -1840,30 +1821,10 @@
       $("inspectorEmpty").classList.add("hidden");
       $("inspectorBody").classList.remove("hidden");
       $("clickedWordEl").textContent = selectedWord;
-      $("lemmaTagEl").classList.add("hidden");
       $("sentenceHrEl").textContent = sText;
       $("wordMeaningsEl").textContent = "사전 뜻 불러오는 중...";
       $("sentenceEnEl").textContent = "문장 번역 중...";
       openSheet();
-
-      var key = getApiKey();
-      var ck = "AI::" + clickedWord.toLowerCase() + "::" + sText;
-      if (key) {
-        try {
-          var ai = wordCache[ck] || await lookupGemini(clickedWord, sText, key);
-          wordCache[ck] = ai;
-          if (selectedWord !== clickedWord || selectedSentIdx !== sIdx) return;
-          $("lemmaTagEl").textContent = "원형: " + ai.lemma + " · " + ai.grammar;
-          $("lemmaTagEl").classList.remove("hidden");
-          $("wordMeaningsEl").innerHTML =
-            '<div class="dict-entry"><span class="pos-tag">EN</span><strong>' + escapeHtml(ai.dict_meanings_en) + "</strong></div>" +
-            '<div class="dict-entry"><span class="pos-tag">KO</span>' + escapeHtml(ai.dict_meanings_ko) + "</div>";
-          $("sentenceEnEl").textContent = ai.sentence_en;
-          return;
-        } catch (e) {
-          debugLog("onWordClick ai_fallback", { err: e && e.message });
-        }
-      }
 
       lookupWordFree(clickedWord).then(function (d) {
         if (selectedWord !== clickedWord || selectedSentIdx !== sIdx) return;
@@ -1920,15 +1881,16 @@
         var k = $("apiKeyInput").value.trim();
         if (!k) return alert("API 키를 입력해 주세요.");
         memKey = k; safeSet(STORAGE_KEY, k);
-        wordCache = {}; sentCache = {}; updateApiBtn();
+        updateApiBtn();
         $("apiPanel").classList.add("hidden");
         $("statusMsg").textContent = isVertexAqKey(k)
-          ? "✅ Vertex AI(AQ.) 키가 저장되었습니다! (기사 2차 검수 · 단어/문장 사전 보완 활성화)"
-          : "✅ Gemini API 키가 저장되었습니다! (기사 2차 검수 · 단어/문장 사전 보완 활성화)";
+          ? "✅ Vertex AI(AQ.) 키가 저장되었습니다! (기사 본문 2차 노이즈 검수 전용 활성화)"
+          : "✅ Gemini API 키가 저장되었습니다! (기사 본문 2차 노이즈 검수 전용 활성화)";
       });
       $("clearKeyBtn").addEventListener("click", function () {
         memKey = ""; safeRemove(STORAGE_KEY);
-        $("apiKeyInput").value = ""; wordCache = {}; sentCache = {}; updateApiBtn();
+        $("apiKeyInput").value = "";
+        updateApiBtn();
         $("statusMsg").textContent = "API 키가 삭제되었습니다. (무료 모드로 동작)";
       });
     }
