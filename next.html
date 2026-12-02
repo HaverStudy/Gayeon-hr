@@ -30,7 +30,7 @@
     .tabs { display: flex; gap: 6px; margin-bottom: 12px; background: #f1f5f9; padding: 4px; border-radius: 10px; }
     .tab-btn { flex: 1; justify-content: center; background: transparent; color: var(--muted); padding: 8px 12px; border-radius: 8px; }
     .tab-btn.active { background: #fff; color: var(--primary); box-shadow: 0 1px 3px rgba(15,23,42,0.08); }
-    input[type="url"], input[type="password"], textarea, select {
+    input[type="url"], textarea, select {
       font-family: inherit; font-size: 0.94rem; border: 1px solid var(--border);
       border-radius: 10px; padding: 10px 12px; background: #fff; color: var(--text);
     }
@@ -112,18 +112,8 @@
       <h1>🇭🇷 크로아티아어 리더 & 단어·문장 번역기</h1>
       <div class="row">
         <span id="jsBadge" class="pill">🔴 로딩 중</span>
-        <button type="button" id="apiToggleBtn" class="btn-outline btn-sm">⚙️ AI API 키</button>
       </div>
     </header>
-
-    <div id="apiPanel" class="card hidden">
-      <div class="row">
-        <input type="password" id="apiKeyInput" placeholder="AIzaSy... 또는 AQ.... (없어도 무료 작동)" style="flex:1; min-width:210px;" />
-        <button type="button" id="saveKeyBtn" class="btn-primary btn-sm">저장</button>
-        <button type="button" id="clearKeyBtn" class="btn-secondary btn-sm">삭제</button>
-      </div>
-      <div class="hint">🔒 키는 내 브라우저에만 저장됩니다. (역할: URL 추출 기사 노이즈 2차 검수 전용 · 단어/문장 번역에는 API를 쓰지 않습니다)</div>
-    </div>
 
     <div class="card">
       <div class="tabs">
@@ -232,11 +222,8 @@
   <script>
   (function () {
     // ===== 상수·상태 =====
-    var STORAGE_KEY = "hr_reader_gemini_key";
     var VOICE_PREF_KEY = "hr_reader_voice_pref_v2";
     var WORKER_PROXY_BASE = "https://gayeon-hr.akw200245.workers.dev";
-    var GEMINI_FLASH_ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
-    var VERTEX_FLASH_ENDPOINT_BASE = "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent";
     var GOOGLE_TTS_ENDPOINT_BASE = WORKER_PROXY_BASE + "/tts?tl=hr&q=";
     var GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&dt=bd&q=";
     var GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=hr&tl=en&dt=t&q=";
@@ -247,7 +234,6 @@
     var GOOGLE_TTS_MAX_CHUNK_LEN = 170;
     var DEFAULT_FETCH_TIMEOUT_MS = 10000;
 
-    var memKey = "";
     var memVoice = "GOOGLE";
 
     var currentTitle = "";
@@ -273,7 +259,6 @@
     function $(id) { return document.getElementById(id); }
     function getSharedAudio() { return $("sharedAudio"); }
     function ttsElapsed() { return ttsActionStartMs ? (Date.now() - ttsActionStartMs) : 0; }
-    function isVertexAqKey(key) { return /^AQ\./i.test(String(key || "").trim()); }
 
     // ===== 저장소·유틸 =====
     function debugLog() {
@@ -324,7 +309,7 @@
       panel.className = "debug-panel";
       panel.innerHTML =
         '<div class="row" style="justify-content:space-between;">' +
-        '  <strong>🛠️ 디버그 패널 (?debug=1 · v5.0-AI-QA-Only)</strong>' +
+        '  <strong>🛠️ 디버그 패널 (?debug=1 · v5.1-No-API)</strong>' +
         '  <div class="row">' +
         '    <button type="button" id="copyDebugBtn" class="btn-primary btn-sm">📋 로그 복사</button>' +
         '    <button type="button" id="clearDebugBtn" class="btn-secondary btn-sm">지우기</button>' +
@@ -390,9 +375,6 @@
     function safeSet(k, v) {
       try { localStorage.setItem(k, v); } catch (e) {}
     }
-    function safeRemove(k) {
-      try { localStorage.removeItem(k); } catch (e) {}
-    }
 
     function splitSentences(p) {
       var safe = p
@@ -411,21 +393,6 @@
         .replace(/[’‘]/g, "'")
         .replace(/\s+/g, " ")
         .trim();
-    }
-
-    function getApiKey() { return $("apiKeyInput").value.trim() || safeGet(STORAGE_KEY, memKey); }
-
-    function updateApiBtn() {
-      var key = getApiKey();
-      var has = Boolean(key);
-      if (!has) {
-        $("apiToggleBtn").textContent = "⚙️ AI API 키";
-      } else if (isVertexAqKey(key)) {
-        $("apiToggleBtn").textContent = "⚙️ Vertex 검수 활성 ✓";
-      } else {
-        $("apiToggleBtn").textContent = "⚙️ Gemini 검수 활성 ✓";
-      }
-      $("apiToggleBtn").classList.toggle("active", has);
     }
 
     async function fetchWithTimeout(url, opts, ms) {
@@ -720,7 +687,7 @@
     }
 
     // =========================================================
-    // 4계층 기사 추출 엔진
+    // 기사 추출 엔진 (Worker 원본 HTML + JSON-LD + 프로파일/DOM 클러스터 + Jina 폴백)
     // =========================================================
     var SITE_PROFILES = [
       {
@@ -1507,87 +1474,6 @@
       }
     }
 
-    // 공통 AI JSON 호출 헬퍼 (AIzaSy: AI Studio / AQ.: Vertex AI 자동 라우팅)
-    async function callGeminiFlashJson(prompt, responseSchema, temperature, apiKey, timeoutMs) {
-      var useVertex = isVertexAqKey(apiKey);
-      var base = useVertex ? VERTEX_FLASH_ENDPOINT_BASE : GEMINI_FLASH_ENDPOINT_BASE;
-      var endpoint = base + "?key=" + encodeURIComponent(apiKey);
-
-      var res = await fetchWithTimeout(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: temperature,
-            responseMimeType: "application/json",
-            responseSchema: responseSchema
-          }
-        })
-      }, timeoutMs || 9000);
-
-      if (!res.ok) {
-        var errObj = await res.json().catch(function () { return {}; });
-        var errMsg = (errObj.error && errObj.error.message) || ("HTTP " + res.status);
-        debugLog("gemini_flash_fail", { via: useVertex ? "vertex_aq" : "aistudio", status: res.status, msg: errMsg });
-        throw new Error(errMsg);
-      }
-
-      var data = await res.json();
-      var textOut = data && data.candidates && data.candidates[0] && data.candidates[0].content &&
-                    data.candidates[0].content.parts && data.candidates[0].content.parts[0] &&
-                    data.candidates[0].content.parts[0].text;
-      if (!textOut) throw new Error("empty response");
-      debugLog("gemini_flash_ok", { via: useVertex ? "vertex_aq" : "aistudio" });
-      return JSON.parse(textOut);
-    }
-
-    // AI 유일 역할: 추출된 기사 본문 2차 노이즈 검수
-    async function reviewWithAiQualityGate(title, paragraphs, apiKey) {
-      if (!apiKey || paragraphs.length < 2) {
-        debugLog("AiQualityGate", { skipped: true, reason: apiKey ? "too_short" : "no_api_key" });
-        return { paragraphs: paragraphs, reviewed: false };
-      }
-
-      var numbered = paragraphs.map(function (p, i) {
-        return "[" + i + "] " + p.slice(0, 320);
-      }).join("\n");
-
-      var prompt =
-        "Review these numbered paragraphs already extracted from a Croatian/Bosnian news article.\n" +
-        "Article title: " + (title || "(none)") + "\n\n" +
-        "Return ONLY keep_indices for genuine article body paragraphs (including dialogue/quotes).\n" +
-        "Remove ONLY clear leftover noise (ads, cookie notices, comments, photo credits, unrelated promoted stories).\n\n" +
-        numbered;
-
-      var schema = {
-        type: "OBJECT",
-        properties: {
-          keep_indices: { type: "ARRAY", items: { type: "INTEGER" } }
-        },
-        required: ["keep_indices"]
-      };
-
-      var parsed = await callGeminiFlashJson(prompt, schema, 0, apiKey, 9000);
-      var idxList = Array.isArray(parsed.keep_indices) ? parsed.keep_indices : [];
-
-      var seenIdx = {};
-      var kept = [];
-      idxList.forEach(function (idx) {
-        if (typeof idx === "number" && idx >= 0 && idx < paragraphs.length && !seenIdx[idx]) {
-          seenIdx[idx] = true;
-          kept.push(paragraphs[idx]);
-        }
-      });
-
-      var minimumKeep = Math.max(2, Math.ceil(paragraphs.length * 0.4));
-      if (kept.length >= minimumKeep && hasCredibleArticleBody(kept)) {
-        debugLog("AiQualityGate", { reviewed: true, before: paragraphs.length, after: kept.length });
-        return { paragraphs: kept, reviewed: true };
-      }
-      return { paragraphs: paragraphs, reviewed: false };
-    }
-
     async function extractSmartArticle(url) {
       var startedAt = Date.now();
       var profile = getSiteProfile(url);
@@ -1612,20 +1498,6 @@
       var title = winner.title;
       var paragraphs = winner.paragraphs.slice();
       var methodLabel = winner.methodLabel;
-
-      var apiKey = getApiKey();
-      if (apiKey && paragraphs.length >= 2) {
-        try {
-          $("statusMsg").textContent = "✨ AI가 추출 본문에서 남은 광고·배너 여부를 검수 중...";
-          var qa = await reviewWithAiQualityGate(title, paragraphs, apiKey);
-          if (qa.reviewed) {
-            paragraphs = qa.paragraphs;
-            methodLabel += isVertexAqKey(apiKey) ? " + Vertex 검수" : " + AI 검수";
-          }
-        } catch (e) {
-          // AI 검수 실패 시 클러스터 추출 결과 유지
-        }
-      }
 
       var charCount = paragraphs.reduce(function (sum, p) { return sum + p.length; }, 0);
       debugLog("extractSmartArticle done", {
@@ -1856,11 +1728,7 @@
     function closeSheet() { $("inspector").classList.remove("mobile-open"); document.body.classList.remove("sheet-open"); }
 
     // ===== 초기화·이벤트 =====
-    function initApiPanel() {
-      var saved = safeGet(STORAGE_KEY, memKey);
-      if (saved) $("apiKeyInput").value = saved;
-      updateApiBtn();
-
+    function initVoiceSelect() {
       var savedVoice = safeGet(VOICE_PREF_KEY, memVoice);
       if (savedVoice !== "GOOGLE" && savedVoice !== "DEVICE") {
         savedVoice = "GOOGLE";
@@ -1874,24 +1742,6 @@
         stopAllAudio();
         memVoice = e.target.value;
         safeSet(VOICE_PREF_KEY, e.target.value);
-      });
-
-      $("apiToggleBtn").addEventListener("click", function () { $("apiPanel").classList.toggle("hidden"); });
-      $("saveKeyBtn").addEventListener("click", function () {
-        var k = $("apiKeyInput").value.trim();
-        if (!k) return alert("API 키를 입력해 주세요.");
-        memKey = k; safeSet(STORAGE_KEY, k);
-        updateApiBtn();
-        $("apiPanel").classList.add("hidden");
-        $("statusMsg").textContent = isVertexAqKey(k)
-          ? "✅ Vertex AI(AQ.) 키가 저장되었습니다! (기사 본문 2차 노이즈 검수 전용 활성화)"
-          : "✅ Gemini API 키가 저장되었습니다! (기사 본문 2차 노이즈 검수 전용 활성화)";
-      });
-      $("clearKeyBtn").addEventListener("click", function () {
-        memKey = ""; safeRemove(STORAGE_KEY);
-        $("apiKeyInput").value = "";
-        updateApiBtn();
-        $("statusMsg").textContent = "API 키가 삭제되었습니다. (무료 모드로 동작)";
       });
     }
 
@@ -2003,7 +1853,7 @@
     }
 
     function init() {
-      initApiPanel();
+      initVoiceSelect();
       initInputTabs();
       initEditor();
       initReader();
