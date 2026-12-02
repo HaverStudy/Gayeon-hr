@@ -327,7 +327,7 @@
       panel.className = "debug-panel";
       panel.innerHTML =
         '<div class="row" style="justify-content:space-between;">' +
-        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4.7-Parallel-Dict)</strong>' +
+        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4.8-Clean-Wikt)</strong>' +
         '  <div class="row">' +
         '    <button type="button" id="copyDebugBtn" class="btn-primary btn-sm">📋 로그 복사</button>' +
         '    <button type="button" id="clearDebugBtn" class="btn-secondary btn-sm">지우기</button>' +
@@ -454,7 +454,8 @@
     function stripHtmlToText(html) {
       var div = document.createElement("div");
       div.innerHTML = String(html || "");
-      return (div.textContent || "").replace(/\s+/g, " ").trim();
+      div.querySelectorAll("style, script, link, noscript").forEach(function (el) { el.remove(); });
+      return (div.textContent || "").replace(/\.mw-parser-output\b[^{]*\{[^}]*\}/g, "").replace(/\s+/g, " ").trim();
     }
 
     // =========================================================
