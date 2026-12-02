@@ -327,7 +327,7 @@
       panel.className = "debug-panel";
       panel.innerHTML =
         '<div class="row" style="justify-content:space-between;">' +
-        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4.6-Grammar-Dict)</strong>' +
+        '  <strong>🛠️ 디버그 패널 (?debug=1 · v4.7-Parallel-Dict)</strong>' +
         '  <div class="row">' +
         '    <button type="button" id="copyDebugBtn" class="btn-primary btn-sm">📋 로그 복사</button>' +
         '    <button type="button" id="clearDebugBtn" class="btn-secondary btn-sm">지우기</button>' +
@@ -1748,30 +1748,9 @@
       return { primary: primary, alts: alts };
     }
 
-    var WIKTIONARY_GRAMMAR_RX = /\b(nominative|genitive|dative|accusative|vocative|locative|instrumental|singular|plural|dual|masculine|feminine|neuter|animate|inanimate|present|past|future|aorist|imperfect|imperative|conditional|infinitive|participle|gerund|verbal noun|comparative|superlative|first-person|second-person|third-person|perfective|imperfective|definite|indefinite|active|passive|form of|inflection of)\b/i;
-
-    function extractLemmaFromGrammarDef(txt, termLower) {
-      if (!WIKTIONARY_GRAMMAR_RX.test(txt)) return "";
-      var stopwords = { a: 1, an: 1, the: 1, in: 1, on: 1, to: 1, by: 1, for: 1, with: 1, and: 1, or: 1 };
-      var rx = /\bof\s+([A-Za-zÀ-ÖØ-öø-ÿČčĆćĐđŠšŽž-]+)/gi;
-      var m, found = "";
-      while ((m = rx.exec(txt)) !== null) {
-        var cand = m[1];
-        var low = cand.toLowerCase();
-        if (!stopwords[low] && low !== termLower) {
-          found = cand;
-        }
-      }
-      return found;
-    }
-
     async function fetchWiktionaryRaw(term) {
-      var lower = term.toLowerCase();
-      var url = WIKTIONARY_DEF_ENDPOINT_BASE + encodeURIComponent(lower);
+      var url = WIKTIONARY_DEF_ENDPOINT_BASE + encodeURIComponent(term.toLowerCase());
       var res = await fetchWithTimeout(url, {}, 5000);
-      if (!res.ok && term !== lower) {
-        res = await fetchWithTimeout(WIKTIONARY_DEF_ENDPOINT_BASE + encodeURIComponent(term), {}, 5000);
-      }
       if (!res.ok) return null;
       var data = await res.json();
       var list = data.sh || data.hr || data.bs || data.sr;
@@ -1784,11 +1763,13 @@
         var defs = [];
         (section.definitions || []).forEach(function (d) {
           var txt = stripHtmlToText(d && d.definition);
-          if (!txt || defs.length >= 6) return;
+          if (!txt || defs.length >= 3) return;
           defs.push(txt);
           if (!lemmaHint) {
-            var hint = extractLemmaFromGrammarDef(txt, lower);
-            if (hint) lemmaHint = hint;
+            var lm = txt.match(/\bof\s+([A-Za-zÀ-ÖØ-öø-ÿČčĆćĐđŠšŽž-]+)\b/i);
+            if (lm && lm[1] && lm[1].toLowerCase() !== term.toLowerCase()) {
+              lemmaHint = lm[1];
+            }
           }
         });
         if (defs.length) entries.push({ pos: pos, terms: defs });
@@ -1799,26 +1780,20 @@
     async function fetchWiktionaryEntries(word) {
       try {
         var first = await fetchWiktionaryRaw(word);
-        if (!first || !first.entries.length) return { entries: [], lemmaHint: "" };
-
-        var out = [];
-        var seen = {};
-        first.entries.forEach(function (sec) {
-          var grammarDefs = sec.terms.filter(function (t) { return WIKTIONARY_GRAMMAR_RX.test(t); });
-          var termsToUse = grammarDefs.length
-            ? grammarDefs.slice(0, 3)
-            : ["원형 (기본형)"];
-          var key = sec.pos + "::" + termsToUse.join("|");
-          if (!seen[key]) {
-            seen[key] = true;
-            out.push({ pos: sec.pos, terms: termsToUse });
+        if (!first || !first.entries.length) return [];
+        var out = first.entries.slice(0, 3);
+        if (first.lemmaHint) {
+          var base = await fetchWiktionaryRaw(first.lemmaHint).catch(function () { return null; });
+          if (base && base.entries.length) {
+            base.entries.slice(0, 2).forEach(function (e) {
+              out.push({ pos: first.lemmaHint + " · " + e.pos, terms: e.terms });
+            });
           }
-        });
-
-        debugLog("dict_route", { label: "wiktionary_grammar", word: word, entries: out.length, lemma: first.lemmaHint });
-        return { entries: out.slice(0, 3), lemmaHint: first.lemmaHint || "" };
+        }
+        debugLog("dict_route", { label: "wiktionary", word: word, entries: out.length });
+        return out;
       } catch (e) {
-        return { entries: [], lemmaHint: "" };
+        return [];
       }
     }
 
@@ -1848,14 +1823,13 @@
       ]);
 
       var primary = results[0];
-      var wiki = results[1] || { entries: [], lemmaHint: "" };
+      var wikiEntries = results[1] || [];
 
-      if (!primary && !wiki.entries.length) throw new Error("사전 조회 실패");
+      if (!primary && !wikiEntries.length) throw new Error("사전 조회 실패");
 
       wordCache[k] = {
-        primary: primary,
-        lemma: wiki.lemmaHint,
-        entries: wiki.entries
+        primary: primary || (wikiEntries[0] && wikiEntries[0].terms[0]) || "",
+        entries: wikiEntries
       };
       return wordCache[k];
     }
@@ -1881,15 +1855,9 @@
       }
     }
 
-    // AI 역할 ②: 클릭 단어 원형·문법(격·시제·성·수)·영/한 사전 및 문장 번역 보완
+    // AI 역할 ②: 클릭 단어 원형·문법·영/한 사전 및 문장 번역 보완
     async function lookupGemini(word, sentence, apiKey) {
-      var prompt =
-        '크로아티아어/보스니아어 문장 속 단어 "' + word + '"를 분석하고 문장 전체를 자연스러운 영어로 번역해 주세요.\n' +
-        '- lemma: 사전 원형\n' +
-        '- grammar: 품사와 격 변화·시제·인칭·성·수 변화를 간결히 표기 (예: 동사 · 현재 3인칭 단수 / 명사 · 여성 단수 처격)\n' +
-        '- dict_meanings_en: 문맥에 맞는 핵심 영어 뜻 1개만 간결히 표기\n' +
-        '- dict_meanings_ko: 핵심 한국어 뜻\n' +
-        '문장: "' + sentence + '"';
+      var prompt = '크로아티아어/보스니아어 문장 속 단어 "' + word + '"를 분석하고 문장 전체를 자연스러운 영어로 번역해 주세요.\n문장: "' + sentence + '"';
       var schema = {
         type: "OBJECT",
         properties: {
@@ -1934,13 +1902,11 @@
           var ai = wordCache[ck] || await lookupGemini(clickedWord, sText, key);
           wordCache[ck] = ai;
           if (selectedWord !== clickedWord || selectedSentIdx !== sIdx) return;
-          $("lemmaTagEl").textContent = "원형: " + ai.lemma;
+          $("lemmaTagEl").textContent = "원형: " + ai.lemma + " · " + ai.grammar;
           $("lemmaTagEl").classList.remove("hidden");
-          var primaryEn = String(ai.dict_meanings_en || "").split(/[,;]/)[0].trim();
           $("wordMeaningsEl").innerHTML =
-            '<div class="dict-entry"><strong>' + escapeHtml(primaryEn || ai.dict_meanings_en) + "</strong></div>" +
-            '<div class="dict-entry"><span class="pos-tag">문법</span>' + escapeHtml(ai.grammar) + "</div>" +
-            (ai.dict_meanings_ko ? '<div class="dict-entry"><span class="pos-tag">KO</span>' + escapeHtml(ai.dict_meanings_ko) + "</div>" : "");
+            '<div class="dict-entry"><span class="pos-tag">EN</span><strong>' + escapeHtml(ai.dict_meanings_en) + "</strong></div>" +
+            '<div class="dict-entry"><span class="pos-tag">KO</span>' + escapeHtml(ai.dict_meanings_ko) + "</div>";
           $("sentenceEnEl").textContent = ai.sentence_en;
           return;
         } catch (e) {
@@ -1950,19 +1916,11 @@
 
       lookupWordFree(clickedWord).then(function (d) {
         if (selectedWord !== clickedWord || selectedSentIdx !== sIdx) return;
-        if (d.lemma) {
-          $("lemmaTagEl").textContent = "원형: " + d.lemma;
-          $("lemmaTagEl").classList.remove("hidden");
-        }
         var html = "";
         if (d.primary) html += '<div class="dict-entry"><strong>' + escapeHtml(d.primary) + "</strong></div>";
-        if (d.entries && d.entries.length) {
-          d.entries.forEach(function (en) {
-            html += '<div class="dict-entry"><span class="pos-tag">' + escapeHtml(en.pos) + "</span>" + escapeHtml(en.terms.join(" / ")) + "</div>";
-          });
-        } else {
-          html += '<div class="dict-entry" style="color:var(--muted);font-size:0.84rem;">문법·굴절 정보 없음</div>';
-        }
+        d.entries.forEach(function (en) {
+          html += '<div class="dict-entry"><span class="pos-tag">' + escapeHtml(en.pos) + "</span>" + escapeHtml(en.terms.join(", ")) + "</div>";
+        });
         $("wordMeaningsEl").innerHTML = html || "뜻을 찾지 못했습니다.";
       }).catch(function (err) {
         debugLog("onWordClick word err", err && err.message);
